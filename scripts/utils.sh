@@ -650,7 +650,7 @@ function escolher_imagem_base() {
 ### TRATAMENTOS PARA ARQUIVO .INI
 ##############################################################################
 
-function get_project_file() {
+function get_filename_path() {
     local dir_path="$1"
     local ini_file_path="$2"
     local section="$3"
@@ -823,7 +823,7 @@ function extension_generate_project() {
       exit 1
     else
       local script_path
-      script_path=$(get_project_file "$PROJECT_DEV_DIR" "$inifile_path" "extensions" "$arg_command")
+      script_path=$(get_filename_path "$PROJECT_DEV_DIR" "$inifile_path" "extensions" "$arg_command")
       echo_warning "Executando script $script_path"
 
       if [ -f "$script_path" ] && [ -x "$script_path" ]; then

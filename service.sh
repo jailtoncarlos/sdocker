@@ -63,10 +63,10 @@ fi
 TIPO_PROJECT=${TIPO_PROJECT:-PROJECT_DJANGO}
 
 ############## Tratamento env file ##############
-_project_file=$(get_project_file "$PROJECT_DEV_DIR" "$INIFILE_PATH" "envfile" "$PROJECT_NAME")
+_project_file=$(get_filename_path "$PROJECT_DEV_DIR" "$INIFILE_PATH" "envfile" "$PROJECT_NAME")
 PROJECT_ENV_PATH_FILE=$_project_file
 
-_project_file=$(get_project_file "$PROJECT_DEV_DIR" "$INIFILE_PATH" "envfile_sample" "$PROJECT_NAME" )
+_project_file=$(get_filename_path "$PROJECT_DEV_DIR" "$INIFILE_PATH" "envfile_sample" "$PROJECT_NAME" )
 PROJECT_ENV_FILE_SAMPLE=$_project_file
 
 _project_file=$(read_ini "$INIFILE_PATH" "envfile" "$PROJECT_NAME" | tr -d '\r')
@@ -80,17 +80,17 @@ if [ "$(dirname $PROJECT_ENV_FILE_SAMPLE)" != "$(dirname $PROJECT_ENV_PATH_FILE)
 fi
 
 ############## Tratamento Dockerfile ##############
-_project_file=$(get_project_file "$PROJECT_DEV_DIR" "$INIFILE_PATH" "dockerfile" "$PROJECT_NAME")
+_project_file=$(get_filename_path "$PROJECT_DEV_DIR" "$INIFILE_PATH" "dockerfile" "$PROJECT_NAME")
 DEFAULT_PROJECT_DOCKERFILE=$_project_file
 
-_project_file=$(get_project_file "$PROJECT_DEV_DIR" "$INIFILE_PATH" "dockerfile_sample" "$PROJECT_NAME")
+_project_file=$(get_filename_path "$PROJECT_DEV_DIR" "$INIFILE_PATH" "dockerfile_sample" "$PROJECT_NAME")
 DEFAULT_PROJECT_DOCKERFILE_SAMPLE=$_project_file
 
 ############## Tratamento docker-compose ##############
-_project_file=$(get_project_file "$PROJECT_DEV_DIR" "$INIFILE_PATH" "dockercompose" "$PROJECT_NAME")
+_project_file=$(get_filename_path "$PROJECT_DEV_DIR" "$INIFILE_PATH" "dockercompose" "$PROJECT_NAME")
 DEFAULT_PROJECT_DOCKERCOMPOSE=$_project_file
 
-_project_file=$(get_project_file "$PROJECT_DEV_DIR" "$INIFILE_PATH" "dockercompose_sample" "$PROJECT_NAME")
+_project_file=$(get_filename_path "$PROJECT_DEV_DIR" "$INIFILE_PATH" "dockercompose_sample" "$PROJECT_NAME")
 DEFAULT_PROJECT_DOCKERCOMPOSE_SAMPLE=$_project_file
 
 ##############################################################################
@@ -1167,7 +1167,7 @@ function process_command() {
     list_keys_in_section "$INIFILE_PATH" "extensions" available_commands
 
     for command in "${available_commands[@]}"; do
-      script_path=$(get_project_file "$PROJECT_DEV_DIR" "$INIFILE_PATH" "extensions" "$command")
+      script_path=$(get_filename_path "$PROJECT_DEV_DIR" "$INIFILE_PATH" "extensions" "$command")
       # Verifica e remove ocorrências de "//"
       script_path=$(echo "$script_path" | sed 's#//*#/#g')
 
@@ -1197,7 +1197,7 @@ function docker_build() {
       shift  # Remove o parâmetro --force da lista de argumentos
   fi
 
-  dockerfile=$(get_project_file "${scripty_dir}" "$inifile_path" "dockerfile" "$chave_ini")
+  dockerfile=$(get_filename_path "${scripty_dir}" "$inifile_path" "dockerfile" "$chave_ini")
 
   # Substitui "_" por "-"
   image="${chave_ini//_/-}"
