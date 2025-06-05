@@ -1,0 +1,27 @@
+# -----------------------------------------
+# Arquivo: Dockerfile-python-nodejs-app
+# Objetivo: Estende a imagem sdocker-python-app, adicionando Node.js e Yarn.
+#           Serve como base para Dockerfile-base-python-full-nodejs-dev.
+# -----------------------------------------
+
+# Define uma imagem base chamada python-nodejs-base que começa a partir de uma
+# imagem Python configurada. Essa imagem inclui Python e está configurada para um usuário específico.
+ARG SDOCKER_PYTHON_APP_IMAGE=sdocker-python-app:latest
+FROM ${SDOCKER_PYTHON_APP_IMAGE} AS sdocker-python-nodejs-app
+
+# -----------------------------------------
+# Instala Node.js e Yarn
+# 1. curl -fsSL https://deb.nodesource.com/setup_22.x | bash - :
+#    Baixa o script de configuração do repositório NodeSource para instalar
+#    Node.js na versão 22.x e executa o script para adicionar o repositório.
+# 2. apt-get install -y nodejs : Instala o Node.js a partir do repositório adicionado.
+# 3. corepack enable yarn : Ativa o Yarn usando o Corepack (ferramenta integrada ao Node.js para gerenciar pacotes).
+# 4. apt-get -y autoremove && apt-get clean : Remove pacotes desnecessários para liberar espaço.
+# 5. rm -rf /var/cache/apt/* /var/lib/apt/lists/* : Limpa o cache do apt para reduzir o tamanho final da imagem.
+# rm -rf garante que pacotes e caches desnecessários sejam removidos, otimizando o tamanho da imagem.
+# -----------------------------------------
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
+    apt-get install -y nodejs && \
+    corepack enable yarn && \
+    apt-get -y autoremove && apt-get clean && \
+    rm -rf /var/cache/apt/* /var/lib/apt/lists/*

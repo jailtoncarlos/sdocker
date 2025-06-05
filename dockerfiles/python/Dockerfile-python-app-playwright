@@ -3,8 +3,8 @@
 # Estágio: python-wkhtmltopdf
 # Objetivo: adicionar wkhtmltopdf para conversão de HTML para PDF
 # -----------------------------------------
-ARG SDOCKER_PYTHON_BUILD_IMAGE=sdocker-python-build:latest
-FROM ${SDOCKER_PYTHON_BUILD_IMAGE} AS sdocker-python-wkhtmltopdf
+ARG SDOCKER_PYTHON_NODEJS_APP_IMAGE=sdocker-python-nodejs-app:latest
+FROM ${SDOCKER_PYTHON_NODEJS_APP_IMAGE} AS sdocker-python-app-playwright
 
 # 3.1. Download e extração do wkhtmltopdf
 ADD https://github.com/wkhtmltopdf/wkhtmltopdf/releases/download/0.12.4/wkhtmltox-0.12.4_linux-generic-amd64.tar.xz /root/wkhtmltox.tar.xz

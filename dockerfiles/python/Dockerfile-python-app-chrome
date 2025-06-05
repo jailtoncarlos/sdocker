@@ -4,8 +4,8 @@
 # Objetivo: ponto de partida para copiar código da aplicação e instalar dependências Python
 # Define uma imagem base de desenvolvimento, que contém um ambiente Python configurado
 # -----------------------------------------
-ARG SDOCKER_PYTHON_DEV_COMPLETE_IMAGE=sdocker-python-dev-complete:latest
-FROM ${SDOCKER_PYTHON_DEV_COMPLETE_IMAGE} AS sdocker-python-app
+ARG SDOCKER_PYTHON_APP_PLAYWRIGHT_IMAGE=sdocker-python-app-playwright:latest
+FROM ${SDOCKER_PYTHON_APP_PLAYWRIGHT_IMAGE} AS sdocker-python_app-chrome
 
 # -----------------------------------------
 # Argumentos de build que serão passados ao contêiner
