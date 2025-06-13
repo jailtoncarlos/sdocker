@@ -1,13 +1,14 @@
 # -----------------------------------------
 # Arquivo: Dockerfile-python-nodejs-app
-# Objetivo: Estende a imagem sdocker-python-app, adicionando Node.js e Yarn.
+# Estágio: python-nodejs
+# Objetivo: Estende a imagem python-chrome, adicionando Node.js e Yarn.
 #           Serve como base para Dockerfile-base-python-full-nodejs-dev.
 # -----------------------------------------
 
 # Define uma imagem base chamada python-nodejs-base que começa a partir de uma
 # imagem Python configurada. Essa imagem inclui Python e está configurada para um usuário específico.
-ARG SDOCKER_PYTHON_APP_IMAGE=sdocker-python-app:latest
-FROM ${SDOCKER_PYTHON_APP_IMAGE} AS sdocker-python-nodejs-app
+ARG PYTHON_CHROME_IMAGE=python-chrome:latest
+FROM ${PYTHON_CHROME_IMAGE} AS python-nodejs
 
 # -----------------------------------------
 # Instala Node.js e Yarn

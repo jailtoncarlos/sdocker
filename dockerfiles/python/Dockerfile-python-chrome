@@ -1,10 +1,10 @@
 # -----------------------------------------
 # Arquivo: Dockerfile.chrome
-# Estágio: chrome
+# Estágio: python-chrome
 # Objetivo: instalação isolada do Google Chrome e do ChromeDriver
 # -----------------------------------------
-ARG SDOCKER_DEV_COMPLETE_IMAGE=sdocker-python-app-playwright:latest
-FROM ${SDOCKER_DEV_COMPLETE_IMAGE} AS sdocker-python_app-chrome
+ARG PYTHON_PLAYWRIGHT_IMAGE=python-playwright:latest
+FROM ${PYTHON_PLAYWRIGHT_IMAGE} AS python-chrome
 
 # 6.1. Adiciona chave GPG oficial do Google e repositório do Chrome
 RUN wget -q -O - https://dl.google.com/linux/linux_signing_key.pub \

@@ -3,8 +3,8 @@
 # Estágio: python-build
 # Objetivo: adicionar ferramentas de compilação e bibliotecas para dependências nativas
 # -----------------------------------------
-ARG SDOCKER_PYTHON_RUNTIME_USER_IMAGE=sdocker-python-runtime-user:latest
-FROM ${SDOCKER_PYTHON_RUNTIME_USER_IMAGE} AS sdocker-python-build
+ARG PYTHON_RUNTIME_IMAGE=python-runtime:latest
+FROM ${PYTHON_RUNTIME_IMAGE} AS python-build
 
 # 2.1. Ferramentas de compilação e bibliotecas de sistema
 RUN apt-get update -qq && apt-get install -yqq --no-install-recommends \

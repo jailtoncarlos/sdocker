@@ -1,118 +1,76 @@
 A seguir, descrevem-se os oito arquivos Dockerfile na ordem dos estágios de build, utilizando as nomenclaturas de arquivo, estágio (AS …), variável de build (ARG …) e imagem de origem conforme indicado.
 
 ---
+A seguir, apresenta-se a tabela completa com a descrição de cada Dockerfile, de acordo com o conteúdo dos arquivos:
 
-## 1. Dockerfile-python-runtime
+| **Nome do arquivo**           | **Nome do estágio**          | **Variável imagem origem**         | **Imagem de origem**                | **Descrição**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------------- | ---------------------------- | ---------------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dockerfile-python-runtime     | `python-runtime`     | `PYTHON_IMAGE`             | `python:3.12-slim-bullseye`         | Prepara um ambiente mínimo para execução de aplicações Python. Define variáveis de ambiente para desabilitar buffer de I/O e impedir criação de arquivos `.pyc`, configura localidade para `pt_BR.UTF-8` (incluindo ajustes de fuso horário para `America/Fortaleza`) e instala apenas o essencial (pacotes `python3-setuptools`, `python3-wheel`, `pip` e suporte a `locales`). Ao final, atualiza o `pip` e instala o gerenciador de dependências Poetry, fornecendo assim uma base enxuta para fases posteriores de build e desenvolvimento.                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Dockerfile-python-build       | `python-build`       | `PYTHON_RUNTIME_IMAGE`     | `python-runtime:latest`     | Adiciona ferramentas de compilação e bibliotecas de sistema necessárias para compilar dependências nativas de Python. Instala `build-essential`, `gfortran`, `swig`, `libffi-dev` e `libssl-dev`, permitindo a construção de extensões em C/C++/Fortran. Na sequência, incorpora utilitários auxiliares como `wget`, `curl`, `git`, `vim`, `cron`, `openssh-server` e `ntpdate` para facilitar downloads, versionamento, edição em terminal, agendamento de tarefas e sincronização de horário. Após as instalações, limpa caches do `apt` para reduzir o tamanho da imagem.                                                                                                                                                                                                                                                                                                                                                                                      |
+| Dockerfile-python-build-full  | `python-build-full`  | `PYTHON_BUILD_IMAGE`       | `python-build:latest`       | Reúne todas as dependências de sistema necessárias para um ambiente de desenvolvimento completo em Python. Além das ferramentas de compilação já presentes, instala bibliotecas de manipulação e segurança de XML (`libxml2-dev`, `libxslt1-dev`, `libxmlsec1-dev`), ferramentas de sincronização e limpeza (`ntpdate`, `tmpreaper`, `shared-mime-info`) e, especificamente, o pacote Python `nltk` (versão 3.8), seguido do download dos datasets `punkt` e `stopwords` para utilização em processamento de linguagem natural. Essa etapa garante que pacotes avançados de ciência de dados e processamento de texto possam ser compilados e executados corretamente em fases posteriores.                                                                                                                                                                                                                                                                       |
+| Dockerfile-python-wkhtmltopdf | `python-wkhtmltopdf` | `PYTHON_BUILD_FULL_IMAGE`  | `python-build-full:latest`  | Recebe a imagem contendo todas as dependências de desenvolvimento completo e adiciona o utilitário `wkhtmltopdf` para conversão de páginas HTML em documentos PDF. Faz o download do release estável do `wkhtmltox` (versão 0.12.4), extrai os binários e os move para `/usr/bin` (incluindo o `wkhtmltoimage` quando aplicável), registra fontes no cache (`fc-cache`) e remove arquivos temporários. Essa camada é essencial para projetos que exigem geração automatizada de relatórios ou relatórios em PDF a partir de templates HTML.                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Dockerfile-python-playwright  | `python-playwright`  | `PYTHON_WKHTMLTOPDF_IMAGE` | `python-wkhtmltopdf:latest` | Estende a imagem que já contém o `wkhtmltopdf` e demais bibliotecas de sistema, instalando o pacote Python `playwright` e baixando os binários dos navegadores suportados (Chromium, Firefox e WebKit) por meio de `playwright install --with-deps`. Dessa forma, disponibiliza um ambiente capaz de executar testes end-to-end, gerar PDFs e interagir com páginas via automação de navegadores headless, sempre com suporte às dependências de sistema previamente instaladas.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Dockerfile-python-chrome      | `python-chrome`      | `PYTHON_PLAYWRIGHT_IMAGE`  | `python-playwright:latest`  | Tem como objetivo instalar, de forma isolada, o navegador Google Chrome e o ChromeDriver em cima da imagem que já possui o Playwright. Adiciona a chave GPG oficial do Google e configura o repositório do Chrome, faz o `apt-get install` do pacote `google-chrome-stable` e move o binário do ChromeDriver para o sistema, garantindo compatibilidade com automação via Selenium, Playwright ou frameworks similares. Mantém também as mesmas variáveis de ambiente do Python (como `PYTHONUNBUFFERED`, `PYTHONDONTWRITEBYTECODE`, configuração de localidade em `pt_BR.UTF-8`, `DEBIAN_FRONTEND=noninteractive` etc.), de modo a preservar consistência no ambiente de execução Python mesmo após a inclusão do navegador e do driver.                                                                                                                                                                                                                         |
+| Dockerfile-python-nodejs      | `python-nodejs`      | `PYTHON_CHROME_IMAGE`      | `python-chrome:latest`      | Estende a imagem que contém Python, Playwright e Chrome, adicionando suporte completo a JavaScript/Node.js. Executa o script oficial do NodeSource para versão 22.x, instala o `nodejs` e, por meio do Corepack, habilita o gerenciador de pacotes Yarn (`corepack enable yarn`). Ao final, realiza limpeza de pacotes (`apt-get autoremove` e `apt-get clean`) para reduzir o tamanho da imagem e remove arquivos de cache do `apt`. Essa camada destina-se a projetos que combinam backend em Python com ferramentas building front-end ou automações que requerem Node.js (por exemplo, bundlers, geração de assets ou testes JavaScript).                                                                                                                                                                                                                                                                                                                     |
+| Dockerfile-python-user        | `python-user`        | `PYTHON_NODEJS_IMAGE`      | `python-nodejs:latest`      | Configura um usuário não-root personalizável dentro do container, construindo sobre a imagem que já inclui Python, Playwright, Chrome e Node.js. Recebe via `ARG` os valores `USER_UID`, `USER_GID` e `USER_NAME`, criando uma conta de usuário com essas credenciais e ajustando permissões em `/home/$USER_NAME`. Caso o nome seja “customuser”, gera também pares de chaves SSH convencionais (`id_ed25519_$USER_NAME`). Além disso, atualiza o `pip`, instala o `pre-commit` globalmente e define variáveis de ambiente inerentes ao Python/locale herdadas das camadas anteriores. Essa etapa garante que processos de build e execução ocorram sob um usuário dedicado (melhorando segurança) e que hooks de qualidade de código possam ser aplicados antes de commits ou builds finais.                                                                                                                                                                    |
+| Dockerfile-python-app         | `python-app`         | `PYTHON_APP`               | `python-user:latest`        | Serve como ponto de partida para copiar o código-fonte da aplicação Python e instalar as dependências necessárias. Recebe via `ARG` os parâmetros `WORK_DIR` (diretório de trabalho dentro do container), `REQUIREMENTS_FILE` (arquivo `requirements.txt`) e `USER_NAME` (usuário que executará o container). Define `WORKDIR $WORK_DIR`, adiciona o diretório local de binários Python (`$HOME/.local/bin`) ao `PATH` e, normalmente, incluiria comandos para copiar `requirements.txt` e executar `pip install -r $REQUIREMENTS_FILE` (embora essa parte tenha sido sinalizada como “…” no conteúdo fornecido). Finalmente, define `CMD ["/bin/sh", "-c", "echo 'Starting dev container'; sleep infinity"]`, garantindo que o contêiner permaneça ativo em modo de desenvolvimento. Essa imagem é destinada a ambientes de depuração e testes locais, oferecendo um container pronto para receber código-fonte e rodar aplicações Python de maneira interativa. |
 
-**Estágio (AS)**: `sdocker-python-runtime`
-**ARG de Origem**: `SDOCKER_PYTHON_IMAGE`
-**Imagem de Origem (padrão)**: `python:3.12-slim-bullseye:latest`
+**Observações adicionais sobre cada camada (Descritivo geral das etapas):**
 
-**Descrição:**
-Este Dockerfile configura o ambiente mínimo de runtime Python. Herda de `python:3.12-slim-bullseye`, instala apenas os pacotes essenciais (`pip`, `python3-setuptools`, `python3-wheel`, `locales`) para que o Python funcione corretamente, configura `pt_BR.UTF-8` e, por fim, atualiza o `pip` e instala o Poetry. O resultado é uma imagem enxuta que serve como base para os estágios subsequentes.
+1. **`python-runtime`**
 
----
+   * Base: `python:3.12-slim-bullseye`
+   * Instalações mínimas (pip, wheel, setuptools, locale).
+   * Instalação do Poetry para gerenciar dependências de forma isolada.
 
-## 2. Dockerfile-python-runtime-user
+2. **`python-build`**
 
-**Estágio (AS)**: `sdocker-python-runtime-user`
-**ARG de Origem**: `SDOCKER_PYTHON_RUNTIME_IMAGE`
-**Imagem de Origem (padrão)**: `sdocker-python-runtime:latest`
+   * Base: imagem anterior (runtime).
+   * Ferramentas de compilação (GCC, GFortran, SWIG, bibliotecas C) para compilar pacotes como `numpy`, `scipy`, etc.
+   * Ferramentas auxiliares opcionais (git, wget, curl, cron, etc.).
 
-**Descrição:**
-A imagem de `sdocker-python-runtime-user` estende `sdocker-python-runtime:latest`, adicionando um usuário configurável com UID, GID e nome fornecidos via argumentos (`USER_UID`, `USER_GID`, `USER_NAME`). Instala `openssh-server`, `openssh-client`, `procps` e `sudo`, cria o grupo e o usuário, adiciona-o ao grupo `root`, configura sudo sem senha e define uma senha padrão (“mudar\@123”). Caso `USER_NAME="customuser"`, gera também uma chave SSH dedicada (`ed25519`). Por fim, atualiza o `pip` e instala `pre-commit`.
+3. **`python-build-full`**
 
----
+   * Base: imagem de build.
+   * Dependências de sistemas de manipulação de XML e pacotes de NLP (NLTK).
+   * Garante suporte completo para compilação e execução de bibliotecas científicas e de texto.
 
-## 3. Dockerfile-python-build
+4. **`python-wkhtmltopdf`**
 
-**Estágio (AS)**: `sdocker-python-build`
-**ARG de Origem**: `SDOCKER_PYTHON_RUNTIME_USER_IMAGE`
-**Imagem de Origem (padrão)**: `sdocker-python-runtime-user:latest`
+   * Base: imagem de build-full.
+   * Adiciona `wkhtmltopdf` (e `wkhtmltoimage`) para conversão de HTML em PDF, essencial em relatórios de sistemas web.
 
-**Descrição:**
-A imagem de `sdocker-python-build` herda de `sdocker-python-runtime-user:latest` e adiciona ferramentas de compilação (como `build-essential`, `gfortran`, `swig`, `libffi-dev`, `libssl-dev`) e bibliotecas de desenvolvimento para suportar a instalação de pacotes Python que contenham código nativo. Também instala dependências para conexão com bancos de dados (`libpq-dev`, `freetds-dev`), autenticação LDAP/SASL (`libldap2-dev`, `libsasl2-dev`), processamento de imagens (`libjpeg-dev`, `libfreetype6-dev`, `zlib1g-dev`), conversão de PDF/PostScript (`ghostscript`, `qpdf`) e ferramentas auxiliares de linha de comando (`wget`, `curl`, `git`, `vim`, `cron`, `openssh-server`, `ntpdate`).
+5. **`python-playwright`**
 
----
+   * Base: imagem de wkhtmltopdf.
+   * Instala o pacote Python `playwright` e realiza download dos binários dos navegadores (Chromium, Firefox, WebKit), viabilizando testes de frontend e scraping.
 
-## 4. Dockerfile-python-wkhtmltopdf
+6. **`python-chrome`**
 
-**Estágio (AS)**: `sdocker-python-wkhtmltopdf`
-**ARG de Origem**: `SDOCKER_PYTHON_BUILD_IMAGE`
-**Imagem de Origem (padrão)**: `sdocker-python-build:latest`
+   * Base: imagem de playwright.
+   * Configura repositório do Google e instala `google-chrome-stable` + `chromedriver`.
+   * Mantém todas as configurações de locale e variáveis de ambiente para Python.
 
-**Descrição:**
-Esta imagem, nomeada `sdocker-python-wkhtmltopdf`, herda de `sdocker-python-build:latest` e instala o binário `wkhtmltopdf` (versão 0.12.4). O Dockerfile faz o download do tarball, extrai os executáveis para `/usr/bin` e executa `fc-cache -f -v` para atualizar o cache de fontes do sistema, garantindo que o utilitário funcione corretamente em modo headless.
+7. **`python-nodejs`**
 
----
+   * Base: imagem de chrome.
+   * Instala Node.js (versão 22.x) e habilita Yarn via Corepack, adicionando suporte a ferramentas de front-end ou automações JavaScript/TypeScript.
 
-## 5. Dockerfile-python-dev-complete
+8. **`python-user`**
 
-**Estágio (AS)**: `sdocker-python-dev-complete`
-**ARG de Origem**: `SDOCKER_PYTHON_WKHTMLTOPDF_IMAGE`
-**Imagem de Origem (padrão)**: `sdocker-python-wkhtmltopdf:latest`
+   * Base: imagem de nodejs.
+   * Cria um usuário não-root configurável, protegendo processos de execução.
+   * Instala `pre-commit` para qualidade de código e ajusta permissões de arquivos de SSH, caso necessário.
 
-**Descrição:**
-A imagem `sdocker-python-dev-complete` reúne todas as dependências adicionais de desenvolvimento Python. Partindo de `sdocker-python-wkhtmltopdf:latest`, instala bibliotecas para processamento de XML/XSLT e segurança (`libxml2-dev`, `libxslt1-dev`, `libxmlsec1-dev`), bibliotecas de álgebra linear científica (`libblas-dev`, `liblapack-dev`, `libatlas-base-dev`), dependências gráficas e X11 (`libglu1-mesa`, `libcairo2`, `libcairo2-dev`, `libcups2`, `libdbus-glib-1-2`, `libxinerama1`, `libsm6`, `libx11-dev`, `libxext-dev`, `libxrender-dev`, `libgdk-pixbuf2.0-0`, `libpango-1.0-0`, `libpangocairo-1.0-0`, `fontconfig`, `libfontconfig1-dev`, `ttf-mscorefonts-installer`), além de ferramentas de sincronização de tempo e limpeza de cache (`ntpdate`, `tmpreaper`, `shared-mime-info`). Por último, instala o pacote Python `nltk` e faz o download dos corpora “punkt” e “stopwords”.
+9. **`python-app`**
 
----
-
-## 6. Dockerfile-python-app
-
-**Estágio (AS)**: `sdocker-python-app`
-**ARG de Origem**: `SDOCKER_PYTHON_DEV_COMPLETE_IMAGE`
-**Imagem de Origem (padrão)**: `sdocker-python-dev-complete:latest`
-
-**Descrição:**
-O Dockerfile `sdocker-python-app` é destinado ao ambiente de desenvolvimento da aplicação Python. A partir de `sdocker-python-dev-complete:latest`, recebe como argumentos:
-
-* `WORK_DIR` (diretório de trabalho dentro do contêiner),
-* `REQUIREMENTS_FILE` (nome do arquivo de dependências, ex: `requirements.txt`),
-* `USER_NAME` (nome do usuário já existente no contêiner).
-
-Este arquivo marca `$WORK_DIR` como “safe” para o Git, define-o em `WORKDIR`, troca para o usuário especificado, copia todo o código-fonte para `$WORK_DIR` (com a propriedade do usuário), instala dependências Python com `pip install --user` usando cache em `/opt/.cache`, instala `django-extensions`, ajusta a variável `PATH` para incluir `$HOME/.local/bin` e define o `CMD` para um “dev container” que exibe uma mensagem e entra em `sleep infinity`, mantendo o contêiner ativo.
+   * Base: imagem de usuário.
+   * Define diretório de trabalho, variável de ambiente `PATH` e provê comando padrão para manter container ativo.
+   * Destina-se a receber o código-fonte da aplicação Python, instalar dependências (via `requirements.txt`) e atuar como ambiente de desenvolvimento local.
 
 ---
 
-## 7. Dockerfile-python-app-playwright
-
-**Estágio (AS)**: `sdocker-python-app-playwright`
-**ARG de Origem**: `SDOCKER_PYTHON_APP_IMAGE`
-**Imagem de Origem (padrão)**: `sdocker-python-app:latest`
-
-**Descrição:**
-A partir de `sdocker-python-app:latest`, o Dockerfile `sdocker-python-app-playwright` instala o pacote Python `playwright` e executa `playwright install --with-deps`, baixando os binários dos navegadores suportados (Chromium, Firefox e WebKit) juntamente com dependências de sistema específicas para cada engine. Resulta em uma imagem pronta para executar testes end-to-end com Playwright.
-
----
-
-## 8. Dockerfile-python-app-chrome
-
-**Estágio (AS)**: `sdocker-python-app-chrome`
-**ARG de Origem**: `SDOCKER_PYTHON_APP_PLAYWRIGHT_IMAGE`
-**Imagem de Origem (padrão)**: `sdocker-python-app-playwright:latest`
-
-**Descrição:**
-O Dockerfile de `sdocker-python-app-chrome` herda de `sdocker-python-app-playwright:latest` e instala o navegador Google Chrome (pacote `google-chrome-stable`) e o `ChromeDriver` correspondente. Adiciona a chave GPG oficial do Google e o repositório “stable” do Chrome, em seguida faz `apt-get install` do Chrome, limpa caches APT e baixa o `chromedriver` compatível com a versão instalada do navegador, colocando-o em `/usr/local/bin`. Esta imagem final contém tanto o ambiente Python + Playwright quanto o Chrome e o ChromeDriver, permitindo testes automatizados em Chrome headless.
-
----
-
-# Tabela Resumida dos Arquivos Dockerfile
-
-|Estágios| **Nome do arquivo**                       | **Nomenclatura do estágio (AS …)** | **Imagem de origem (…\:latest ou específica)** | **Variável de ambiente para imagem de origem (ARG …)** | **Descrição resumida**                                                                                                                                                        |
-| ------ | ----------------------------------------- | ---------------------------------- | ---------------------------------------------- | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|1       | Dockerfile-python-runtime                 | `sdocker-python-runtime`           | `python:3.12-slim-bullseye`                    | `SDOCKER_PYTHON_IMAGE`                                 | Fornece ambiente mínimo de runtime Python, instala pip, setuptools, wheel, configura localidade `pt_BR.UTF-8` e instala Poetry.                                               |
-|2       | Dockerfile-python-runtime-user            | `sdocker-python-runtime-user`      | `sdocker-python-runtime:latest`                | `SDOCKER_PYTHON_RUNTIME_IMAGE`                         | Estende a imagem de runtime, adiciona usuário configurável (`USER_UID`, `USER_GID`, `USER_NAME`), gera chave SSH se aplicável e instala `pre-commit`.                         |
-|3       | Dockerfile-python-build                   | `sdocker-python-build`             | `sdocker-python-runtime-user:latest`           | `SDOCKER_PYTHON_RUNTIME_USER_IMAGE`                    | Adiciona ferramentas de compilação (build-essential, gfortran, swig, libffi-dev, libssl-dev) e utilitários (wget, curl, git, vim, cron, openssh-server, ntpdate).             |
-|4       | Dockerfile-python-wkhtmltopdf             | `sdocker-python-wkhtmltopdf`       | `sdocker-python-build:latest`                  | `SDOCKER_PYTHON_BUILD_IMAGE`                           | Instala o utilitário `wkhtmltopdf` (versão 0.12.4), extraindo os binários para `/usr/bin` e configurando caches de fontes.                                                    |
-|5       | Dockerfile-python-dev-complete            | `sdocker-python-dev-complete`      | `sdocker-python-wkhtmltopdf:latest`            | `SDOCKER_PYTHON_WKHTMLTOPDF_IMAGE`                     | Reúne dependências completas de desenvolvimento Python: bibliotecas para XML/XSLT (`libxml2-dev`, `libxslt1-dev`, `libxmlsec1-dev`), ferramentas de tempo e NLTK.             |
-|6       | Dockerfile-python-app                     | `sdocker-python-app`               | `sdocker-python-dev-complete:latest`           | `SDOCKER_PYTHON_DEV_COMPLETE_IMAGE`                    | Ponto de partida para desenvolvimento de aplicação Python: configura `WORKDIR`, ajusta PATH, define `CMD` de “dev container” em sleep infinito.                               |
-|7       | Dockerfile-python-nodejs-app              | `sdocker-python-nodejs-app`        | `sdocker-python-app:latest`                    | `SDOCKER_PYTHON_APP_IMAGE`                         | |
-|8       | Dockerfile-python-app-playwright          | `sdocker-python-app-playwright`    | `sdocker-python-nodejs-app:latest`             | `SDOCKER_PYTHON_NODEJS_APP_IMAGE`                                 | A partir de sdocker-python-app, instala o pacote Python playwright e faz playwright install --with-deps para baixar browser engines (Chromium, Firefox, WebKit).              |
-|9       | Dockerfile-python-app-chrome              | `sdocker-python_app-chrome`        | `sdocker-python-app-playwright:latest`         | `SDOCKER_PYTHON_APP_PLAYWRIGHT_IMAGE`                           | Instala Google Chrome e ChromeDriver: adiciona repositório GPG do Google, instala google-chrome-stable, limpa caches e baixa chromedriver compatível com a versão do Chrome.  |
-
----
-
-Cada linha da tabela acima resume o propósito de cada Dockerfile, o estágio nomeado via `AS`, a variável de ambiente usada para referenciar sua imagem de origem e a descrição básica do que aquele arquivo adiciona ao fluxo de build.
+Dessa forma, cada Dockerfile representa uma etapa distinta de construção da imagem, partindo de um ambiente Python mínimo e progredindo até um container de desenvolvimento completo com suporte a Node.js, automação de navegadores e ferramenta de geração de PDFs, finalizando em um ambiente pronto para receber a própria aplicação.
 
 
 ---
@@ -121,19 +79,19 @@ A seguir, apresentam-se as instruções passo a passo para gerar, em sequência,
 
 ---
 
-1. **Construir a imagem `sdocker-python-runtime`**
+1. **Construir a imagem `python-runtime`**
 
    * **Descrição**: cria o ambiente mínimo de runtime Python.
    * **Comando**:
 
    ```bash
    docker build \
-     --build-arg SDOCKER_PYTHON_IMAGE=python:3.12-slim-bullseye \
+     --build-arg PYTHON_IMAGE=python:3.12-slim-bullseye \
      -f Dockerfile-python-runtime \
-     -t sdocker-python-runtime:latest .
+     -t python-runtime:latest .
    ```
 
-2. **Construir a imagem `sdocker-python-runtime-user`**
+2. **Construir a imagem `python-runtime-user`**
 
    * **Descrição**: estende o runtime para criar um usuário configurável.
    * **Exemplo de valores para UID/GID/NOME**:
@@ -145,51 +103,51 @@ A seguir, apresentam-se as instruções passo a passo para gerar, em sequência,
 
    ```bash
    docker build \
-     --build-arg SDOCKER_PYTHON_RUNTIME_IMAGE=sdocker-python-runtime:latest \
+     --build-arg PYTHON_RUNTIME_IMAGE=python-runtime:latest \
      --build-arg USER_UID=1000 \
      --build-arg USER_GID=1000 \
      --build-arg USER_NAME=developer \
      -f Dockerfile-python-runtime-user \
-     -t sdocker-python-runtime-user:latest .
+     -t python-runtime-user:latest .
    ```
 
-3. **Construir a imagem `sdocker-python-build`**
+3. **Construir a imagem `python-build`**
 
    * **Descrição**: adiciona ferramentas de compilação e utilitários ao ambiente de runtime-usuario.
    * **Comando**:
 
    ```bash
    docker build \
-     --build-arg SDOCKER_PYTHON_RUNTIME_USER_IMAGE=sdocker-python-runtime-user:latest \
+     --build-arg PYTHON_RUNTIME_USER_IMAGE=python-runtime-user:latest \
      -f Dockerfile-python-build \
-     -t sdocker-python-build:latest .
+     -t python-build:latest .
    ```
 
-4. **Construir a imagem `sdocker-python-wkhtmltopdf`**
+4. **Construir a imagem `python-wkhtmltopdf`**
 
    * **Descrição**: instala o utilitário `wkhtmltopdf` sobre o ambiente de build.
    * **Comando**:
 
    ```bash
    docker build \
-     --build-arg SDOCKER_PYTHON_BUILD_IMAGE=sdocker-python-build:latest \
+     --build-arg PYTHON_BUILD_IMAGE=python-build:latest \
      -f Dockerfile-python-wkhtmltopdf \
-     -t sdocker-python-wkhtmltopdf:latest .
+     -t python-wkhtmltopdf:latest .
    ```
 
-5. **Construir a imagem `sdocker-python-dev-complete`**
+5. **Construir a imagem `python-dev-complete`**
 
    * **Descrição**: agrega todas as dependências de desenvolvimento (XML, XSLT, álgebra linear, bibliotecas gráficas, NLTK, etc.).
    * **Comando**:
 
    ```bash
    docker build \
-     --build-arg SDOCKER_PYTHON_WKHTMLTOPDF_IMAGE=sdocker-python-wkhtmltopdf:latest \
+     --build-arg PYTHON_WKHTMLTOPDF_IMAGE=python-wkhtmltopdf:latest \
      -f Dockerfile-python-dev-complete \
-     -t sdocker-python-dev-complete:latest .
+     -t python-dev-complete:latest .
    ```
 
-6. **Construir a imagem `sdocker-python-app`**
+6. **Construir a imagem `python-app`**
 
    * **Descrição**: ambiente de desenvolvimento da aplicação Python, define `WORKDIR`, instala dependências com cache e mantém contêiner em “dev mode”.
    * **Exemplo de valores**:
@@ -201,36 +159,36 @@ A seguir, apresentam-se as instruções passo a passo para gerar, em sequência,
 
    ```bash
    docker build \
-     --build-arg SDOCKER_PYTHON_DEV_COMPLETE_IMAGE=sdocker-python-dev-complete:latest \
+     --build-arg PYTHON_DEV_COMPLETE_IMAGE=python-dev-complete:latest \
      --build-arg WORK_DIR=/home/developer/app \
      --build-arg REQUIREMENTS_FILE=requirements.txt \
      --build-arg USER_NAME=developer \
      -f Dockerfile-python-app \
-     -t sdocker-python-app:latest .
+     -t python-app:latest .
    ```
 
-7. **Construir a imagem `sdocker-python-app-playwright`**
+7. **Construir a imagem `python-app-playwright`**
 
    * **Descrição**: instala o `playwright` e baixa os binários de navegadores (Chromium, Firefox, WebKit) sobre a imagem de “app”.
    * **Comando**:
 
    ```bash
    docker build \
-     --build-arg SDOCKER_PYTHON_APP_IMAGE=sdocker-python-app:latest \
+     --build-arg PYTHON_APP_IMAGE=python-app:latest \
      -f Dockerfile-python-app-playwright \
-     -t sdocker-python-app-playwright:latest .
+     -t python-app-playwright:latest .
    ```
 
-8. **Construir a imagem `sdocker-python-app-chrome`**
+8. **Construir a imagem `python-app-chrome`**
 
    * **Descrição**: instala Google Chrome e ChromeDriver sobre a imagem “app-playwright”, configurando o repositório oficial do Google.
    * **Comando**:
 
    ```bash
    docker build \
-     --build-arg SDOCKER_PYTHON_APP_PLAYWRIGHT_IMAGE=sdocker-python-app-playwright:latest \
+     --build-arg PYTHON_APP_PLAYWRIGHT_IMAGE=python-app-playwright:latest \
      -f Dockerfile-python-app-chrome \
-     -t sdocker-python-app-chrome:latest .
+     -t python-app-chrome:latest .
    ```
 
 ---
@@ -246,3 +204,6 @@ A seguir, apresentam-se as instruções passo a passo para gerar, em sequência,
   docker images | grep <nome-da-imagem>
   ```
 * Caso algum estágio falhe, revisar a mensagem de erro e ajustar eventuais dependências faltantes ou nomes incorretos de arquivos.
+
+
+

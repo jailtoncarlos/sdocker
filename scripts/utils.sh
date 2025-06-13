@@ -12,34 +12,48 @@ BLUE_COLOR='\033[0;34m'    # Cor azul para informações
 NO_COLOR='\033[0m'         # Cor neutra para resetar as cores no terminal
 PURPLE_COLOR='\033[0;35m'  # Cor roxa para mensagens de debug
 
-# Função para exibir avisos com a cor laranja
+# Função para exibir avisos (WARN) em laranja
 function echo_warning() {
-  echo "${@:3}" -e "${ORANGE_COLOR}WARN: $1$NO_COLOR"
+  # $* junta todos os argumentos passados à função
+  # -e habilita interpretação de escape sequences (cores)
+  # >&2 redireciona toda a saída para stderr
+  echo -e "${ORANGE_COLOR}WARN: $*${NO_COLOR}" >&2
 }
 
-# Função para exibir erros com a cor vermelha
+# Função para exibir erros (DANG) em vermelho
 function echo_error() {
-  echo "${@:3}" -e "${RED_COLOR}DANG: $1$NO_COLOR"
+  echo -e "${RED_COLOR}DANG: $*${NO_COLOR}" >&2
 }
 
-# Função para exibir informações com a cor azul
+# Função para exibir informações (INFO) em azul
 function echo_info() {
-  echo "${@:3}" -e "${BLUE_COLOR}INFO: $1$NO_COLOR"
+  echo -e "${BLUE_COLOR}INFO: $*${NO_COLOR}" >&2
 }
 
-# Função para exibir mensagens de sucesso com a cor verde
+# Função para exibir mensagens de sucesso (SUCC) em verde
 function echo_success() {
-  echo "${@:3}" -e "${GREEN_COLOR}SUCC: $1$NO_COLOR"
+  echo -e "${GREEN_COLOR}SUCC: $*${NO_COLOR}" >&2
 }
 
-# Função para exibir mensagens de sucesso com a cor verde
+# --------------------------------------------------------
+# Função para exibir debug (DEBG) em roxo, com indentação
+# --------------------------------------------------------
 function echo_debug() {
-  if [ "$DEBUG" = "true" ]; then
-    local profundidade=$(( ${#FUNCNAME[@]} - 2 )) # ajusta para não contar o próprio echo_debug
-    [ $profundidade -lt 0 ] && profundidade=0     # garante que seja pelo menos 0
-    local indent=$(printf '%-*s' 10 "$(printf '%*s' "$profundidade" | tr ' ' '+')") # fixa em 10 caracteres
-    local funname=$(printf '%-30s' "${FUNCNAME[1]}") # fixa em 30 caracteres alinhado à esquerda
-    echo -e "${PURPLE_COLOR}DEBG: $indent $funname | $1${NO_COLOR}" >&2
+  # Só exibe se DEBUG estiver definido como "true"
+  if [[ "${DEBUG}" == "true" ]]; then
+    # profundidade = número de níveis de chamadas - 2 (remove echo_debug e a chamada imediata)
+    local profundidade=$(( ${#FUNCNAME[@]} - 2 ))
+    (( profundidade < 0 )) && profundidade=0
+
+    # Cria um bloco de indent usando '+' repetido profundidade vezes,
+    # depois formata para tamanho fixo de 10 caracteres (preenchido com espaços)
+    local indent=$(printf '%-*s' 10 "$(printf '%*s' "$profundidade" | tr ' ' '+')")
+
+    # Função chamadora (índice 1 em FUNCNAME)
+    local funname=$(printf '%-30s' "${FUNCNAME[1]}")
+
+    # Exibe a mensagem com prefixo DEBG e indentação, para stderr
+    echo -e "${PURPLE_COLOR}DEBG: $indent $funname | $*${NO_COLOR}" >&2
   fi
 }
 

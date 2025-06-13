@@ -1,10 +1,10 @@
 # -----------------------------------------
 # Arquivo: Dockerfile.playwright
-# Estágio: playwright
+# Estágio: python-playwright
 # Objetivo: instalação do Playwright e dos navegadores suportados
 # -----------------------------------------
-ARG SDOCKER_CHROME_IMAGE=sdocker-python-app:latest
-FROM ${SDOCKER_CHROME_IMAGE} AS sdocker-python-app-playwright
+ARG PYTHON_WKHTMLTOPDF_IMAGE=python-wkhtmltopdf:latest
+FROM ${PYTHON_WKHTMLTOPDF_IMAGE} AS python-playwright
 
 # 7.1. Instalação do pacote Python 'playwright'
 RUN pip install playwright

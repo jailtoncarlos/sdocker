@@ -1,12 +1,13 @@
 # -----------------------------------------
 # Arquivo: Dockerfile.python-runtime-user
+# Estágio: python-user
 # Objetivo: Configura a imagem básica com um ambiente Python e um usuário configurável.
 #            Serve como base para outras imagens.
 # -----------------------------------------
 
 # Define uma imagem base Python com configurações de usuário
-ARG SDOCKER_PYTHON_RUNTIME_IMAGE=sdocker-python-runtime:latest
-FROM ${SDOCKER_PYTHON_RUNTIME_IMAGE} AS sdocker-python-runtime-user
+ARG PYTHON_NODEJS_IMAGE=python-nodejs:latest
+FROM ${PYTHON_NODEJS_IMAGE} AS python-user
 
 # -----------------------------------------
 # Argumentos para definir o ID de usuário, ID de grupo e nome do usuário no contêiner
@@ -81,8 +82,3 @@ RUN if [ "$USER_NAME" = "customuser" ]; then \
         chown -R $USER_NAME:$USER_NAME /home/$USER_NAME/.ssh; \
     fi
 
-# -----------------------------------------
-# Atualiza o pip e instala pre-commit globalmente
-# -----------------------------------------
-RUN python -m pip install --upgrade pip && \
-    pip install pre-commit

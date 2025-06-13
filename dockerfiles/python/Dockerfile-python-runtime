@@ -3,8 +3,8 @@
 # Estágio: python-runtime
 # Objetivo: preparar o ambiente mínimo para Python funcionar
 # -----------------------------------------
-ARG SDOCKER_PYTHON_IMAGE=python:3.12-slim-bullseye
-FROM ${SDOCKER_PYTHON_IMAGE} AS sdocker-python-runtime
+ARG PYTHON_BASE_IMAGE=python:3.12-slim-bullseye
+FROM ${PYTHON_BASE_IMAGE} AS python-runtime
 
 # 1.1. Variáveis de ambiente para Python
 ENV PYTHONUNBUFFERED=1          # Desabilita buffering de saída do Python (logs em tempo real)

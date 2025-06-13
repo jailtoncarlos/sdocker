@@ -49,27 +49,27 @@ fi
 
 # 1.1. Associação Dockerfile → nome do estágio (alias “AS <stage>”)
 declare -A STAGE_NAME
-STAGE_NAME["Dockerfile-python-runtime"]="sdocker-python-runtime"
-STAGE_NAME["Dockerfile-python-build"]="sdocker-python-build"
-STAGE_NAME["Dockerfile-python-build-full"]="sdocker-python-build-full"
-STAGE_NAME["Dockerfile-python-wkhtmltopdf"]="sdocker-python-wkhtmltopdf"
-STAGE_NAME["Dockerfile-python-playwright"]="sdocker-python-playwright"
-STAGE_NAME["Dockerfile-python-chrome"]="sdocker-python-chrome"
-STAGE_NAME["Dockerfile-python-nodejs"]="sdocker-python-nodejs"
-STAGE_NAME["Dockerfile-python-user"]="sdocker-python-user"
-STAGE_NAME["Dockerfile-python-app"]="sdocker-python-app"
+STAGE_NAME["Dockerfile-python-runtime"]="python-runtime"
+STAGE_NAME["Dockerfile-python-build"]="python-build"
+STAGE_NAME["Dockerfile-python-build-full"]="python-build-full"
+STAGE_NAME["Dockerfile-python-wkhtmltopdf"]="python-wkhtmltopdf"
+STAGE_NAME["Dockerfile-python-playwright"]="python-playwright"
+STAGE_NAME["Dockerfile-python-chrome"]="python-chrome"
+STAGE_NAME["Dockerfile-python-nodejs"]="python-nodejs"
+STAGE_NAME["Dockerfile-python-user"]="python-user"
+STAGE_NAME["Dockerfile-python-app"]="python-app"
 
 # 1.2. Associação Dockerfile → nome da variável ARG de origem para cada estágio
 declare -A VAR_NAME
-VAR_NAME["Dockerfile-python-runtime"]="SDOCKER_PYTHON_IMAGE"
-VAR_NAME["Dockerfile-python-build"]="SDOCKER_PYTHON_RUNTIME_IMAGE"
-VAR_NAME["Dockerfile-python-build-full"]="SDOCKER_PYTHON_BUILD_IMAGE"
-VAR_NAME["Dockerfile-python-wkhtmltopdf"]="SDOCKER_PYTHON_BUILD_FULL_IMAGE"
-VAR_NAME["Dockerfile-python-playwright"]="SDOCKER_PYTHON_WKHTMLTOPDF_IMAGE"
-VAR_NAME["Dockerfile-python-chrome"]="SDOCKER_PYTHON_PLAYWRIGHT_IMAGE"
-VAR_NAME["Dockerfile-python-nodejs"]="SDOCKER_PYTHON_CHROME_IMAGE"
-VAR_NAME["Dockerfile-python-user"]="SDOCKER_PYTHON_NODEJS_IMAGE"
-VAR_NAME["Dockerfile-python-app"]="SDOCKER_PYTHON_USER"
+VAR_NAME["Dockerfile-python-runtime"]="PYTHON_IMAGE"
+VAR_NAME["Dockerfile-python-build"]="PYTHON_RUNTIME_IMAGE"
+VAR_NAME["Dockerfile-python-build-full"]="PYTHON_BUILD_IMAGE"
+VAR_NAME["Dockerfile-python-wkhtmltopdf"]="PYTHON_BUILD_FULL_IMAGE"
+VAR_NAME["Dockerfile-python-playwright"]="PYTHON_WKHTMLTOPDF_IMAGE"
+VAR_NAME["Dockerfile-python-chrome"]="PYTHON_PLAYWRIGHT_IMAGE"
+VAR_NAME["Dockerfile-python-nodejs"]="PYTHON_CHROME_IMAGE"
+VAR_NAME["Dockerfile-python-user"]="PYTHON_NODEJS_IMAGE"
+VAR_NAME["Dockerfile-python-app"]="PYTHON_USER_IMAGE"
 
 # 1.3. Descrição resumida para exibir no menu
 declare -A DESCR
@@ -103,7 +103,8 @@ ALL_DOCKERFILES=(
 # Exibe menu numerado para seleção de Dockerfiles
 function show_menu() {
   echo "Selecione (na ordem desejada) quais Dockerfiles incluir no multi-stage."
-  echo "Digite os números correspondentes, separados por espaço. Aperte Enter para finalizar."
+  echo "Digite os números entre 2 e 8, separados por espaço.
+  Aperte [Enter] para confirmar ambiente de aplicaçaõ python mínimo (opções 1 e 9)."
   echo
   local idx=1
   for df in "${ALL_DOCKERFILES[@]}"; do
@@ -189,15 +190,23 @@ echo
 
 # 3.1. Exibir menu e ler seleção do usuário
 show_menu
-read -rp "Números (separados por espaço): " -a escolhas_raw
+read -rp "Números correspondentes (separados por espaço) ou tecla \"q\" para ignorar e usar sua própria imagem: " -a escolhas_raw
 echo
+
+# Se o primeiro token for "q" ou "Q", sai do script
+if [[ ${#escolhas_raw[@]} -eq 1 ]] && [[ "${escolhas_raw[0],,}" == "q" ]]; then
+  echo "Saindo…"
+  exit 0
+fi
 
 # 3.2. Validar índices e montar array final de escolhas
 declare -a escolhas=()
+dfname="$(idx_to_dockerfile "1")"
+escolhas+=($dfname)
 for token in "${escolhas_raw[@]}"; do
   [[ -z "$token" ]] && continue
-  if ! [[ "$token" =~ ^[1-9]$ ]]; then
-    echo "Aviso: '$token' não é número válido (1 a 9). Ignorando."
+  if ! [[ "$token" =~ ^[2-8]$ ]]; then
+    echo "Aviso: '$token' não é número válido (2 a 8). Ignorando."
     continue
   fi
   dfname="$(idx_to_dockerfile "$token")"
@@ -207,6 +216,8 @@ for token in "${escolhas_raw[@]}"; do
   fi
   escolhas+=("$dfname")
 done
+dfname="$(idx_to_dockerfile "9")"
+escolhas+=($dfname)
 
 if [[ ${#escolhas[@]} -eq 0 ]]; then
   echo "Nenhuma escolha válida detectada. Abortando."

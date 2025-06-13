@@ -1,10 +1,10 @@
 # -----------------------------------------
 # Arquivo: Dockerfile.python-dev-complete
-# Estágio: python-dev-complete
+# Estágio: python-build-full
 # Objetivo: reunir todas as dependências de sistema para desenvolvimento completo
 # -----------------------------------------
-ARG SDOCKER_PYTHON_WKHTMLTOPDF_IMAGE=sdocker-python-wkhtmltopdf:latest
-FROM ${SDOCKER_PYTHON_WKHTMLTOPDF_IMAGE} AS sdocker-python-dev-complete
+ARG PYTHON_BUILD_IMAGE=python-build:latest
+FROM ${PYTHON_BUILD_IMAGE} AS python-build-full
 
 
 # 4.1. Dependências para XML, XSLT e segurança de XML

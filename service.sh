@@ -198,28 +198,95 @@ function verifica_e_configura_env() {
 
 # Criar  arquivo env sample e inserir as variáveis na ordem inversa
 cat <<EOF > "$project_env_file_sample"
-
 #  Define o nome base para os containers, volumes, redes e outros recursos
 # criados pelo docker-compose. Evita conflitos entre diferentes projetos que
-usam docker-compose no mesmo host.
+# usam docker-compose no mesmo host.
 COMPOSE_PROJECT_NAME=${project_name}
+
+################################################################################
+### DEFINIÇÕES PARA RODAR O ${project_name} COM SDOCKER
+################################################################################
+DATABASE_DUMP_DIR=${project_root_dir}/dump
+
+############# DEFINIÇÕES DE CONFIGURAÇÕES PARA A APLICAÇÃO DJANGO ##############
+# Define o diretório de trabalho dentro do container onde a aplicação será
+# montada.
+WORK_DIR=/opt/app
+# Define a porta exposta no host onde a aplicação Django (ou outra) estará
+# acessível.
+APP_PORT=8000
+# Representar o diretório base raiz do projeto
+BASE_DIR=${default_base_dir}
+
+# Define o nome do arquivo de dependências Python que deve ser instalado via pip
+# dentro do container.
+REQUIREMENTS_FILE=${default_requirements_file}
+
+# Caminho para o arquivo modelo de configurações (.sample)
+SETTINGS_LOCAL_FILE_SAMPLE=${settings_local_file_sample}
+# Caminho para o arquivo real de configurações locais da aplicação
+SETTINGS_LOCAL_FILE=${settings_local_file}
+
+# DEFINIÇÕES DE CONFIGURAÇÕES DE ACESSO AO BANCO
+DATABASE_NAME=${project_name}
+DATABASE_USER=postgres
+DATABASE_PASSWORD=postgres
+DATABASE_HOST=db
+DATABASE_PORT=5432
+# Porta do banco de dados PostgreSQL exposta no host. Permite que ferramentas locais
+# (como PyCharm Database, DataGrip, etc) acessem o banco rodando no container.
+POSTGRES_EXTERNAL_PORT=5432
+
+# Porta configurada para acessar o Redis. Pode ser usada pela aplicação
+# para caching, filas, sessões, etc.
+REDIS_HOST=redis
+REDIS_PORT=6379
+REDIS_EXTERNAL_PORT=6379
+
+# Porta configurada para acessar o PgAdmin (interface gráfica para o PostgreSQL) via
+# navegador.
+PGADMIN_PORT=8001
+PGADMIN_EXTERNAL_PORT=8001
+
+# Cria uma rede bridge com sub-rede personalizada e gateway definido manualmente.
+# Util para quem usa VPN e precisa saber o ip do gateway
+DOCKER_IPAM_CONFIG_GATEWAY_IP=${default_docker_ipam_config_gateway_ip}
+DOCKER_IPAM_CONFIG_SUBNET=${default_docker_ipam_config_subment}
+
+# serve para indicar o nome da branch principal do repositório Git (como main
+# ou master) e é utilizada em comandos que comparam alterações entre essa branch
+# de referência e a branch atual, especialmente durante execuções do pre-commit.
+GIT_BRANCH_MAIN=main
+
+########## DEFINIÇÕES PARA USUÁRIOS PERSONALIZADO DENTRO DO CONTAINER ##########
+# Criar um usuário personalizado dentro do container Docker referente ao
+# container da aplicação (ex. Django). Isso garante que os arquivos criados ou
+# modificados dentro do container tenham os mesmos IDs de usuário e grupo do
+# sistema host, evitando, portanto, problemas de permissões e propriedade de
+# arquivos.
+USER_NAME=$(id -un)
+USER_UID=$(id -u)
+USER_GID=$(id -g)
 
 ################### DEFINIÇÕES PARA CONSTRUÇÃO DE CONTAINER  ###################
 # Espera o nome da imagem Docker personalizada para desenvolvimento. Essa
 # variável normalmente é preenchida dinamicamente durante o processo de build ou
 # atribuída manualmente no '.env'. Define a imagem que será usada pelos serviços
 # de aplicação no ambiente Docker.
-DEV_IMAGE=
+DEV_IMAGE=python-app:latest
 # Define a imagem base do Python usada para construir a imagem de
 # desenvolvimento (DEV_IMAGE). Fornece o interpretador Python e dependências
 # mínimas necessárias para rodar a aplicação. A versão slim-bullseye é otimizada
 # para tamanho e performance.
 PYTHON_BASE_IMAGE=python:3.12-slim-bullseye
+
 # Definir qual imagem do PostgreSQL será usada
 POSTGRES_IMAGE=postgres:16.3
+
 # Especifica o caminho para o arquivo Dockerfile que será usado para construir a
 # imagem da aplicação personalizada (DEV_IMAGE).
 DOCKERFILE=${default_project_dockerfile}
+
 # Serve para mapear quais arquivos docker-compose estão associados a cada
 # serviço gerenciado pelo projeto. Permite que múltiplos arquivos docker-compose
 # sejam utilizados de forma modular e organizada, suportando arquiteturas mais
@@ -233,7 +300,7 @@ all:docker-compose.yml
 # ambiente de desenvolvimento e execução
 # Indica que o projeto foi revisado manualmente pelo desenvolvedor. Permite
 # pular verificações automáticas de consistência ou estrutura dos diretórios e
-arquivos.
+# arquivos.
 REVISADO=false
 # Controla se informações adicionais de log devem ser exibidas. Ativa mensagens
 #de log mais detalhadas durante a execução dos serviços.
@@ -247,70 +314,13 @@ DISABLE_DEV_ENV_CHECK=false
 # esteja ausente ou personalizado.
 DISABLE_DOCKERFILE_CHECK=false
 
-############# DEFINIÇÕES DE CONFIGURAÇÕES PARA A APLICAÇÃO DJANGO ##############
-# Define o diretório de trabalho dentro do container onde a aplicação será
-# montada.
-WORK_DIR=/opt/app
-# Define a porta exposta no host onde a aplicação Django (ou outra) estará
-# acessível.
-APP_PORT=8000
-# Representar o diretório base raiz do projeto
-BASE_DIR=${default_base_dir}
-# Define o nome do arquivo de dependências Python que deve ser instalado via pip
-# dentro do container.
-REQUIREMENTS_FILE=${default_requirements_file}
-# Caminho para o arquivo modelo de configurações (.sample)
-SETTINGS_LOCAL_FILE_SAMPLE=${settings_local_file_sample}
-# Caminho para o arquivo real de configurações locais da aplicação
-SETTINGS_LOCAL_FILE=${settings_local_file}
-# serve para indicar o nome da branch principal do repositório Git (como main
-# ou master) e é utilizada em comandos que comparam alterações entre essa branch
-# de referência e a branch atual, especialmente durante execuções do pre-commit.
-GIT_BRANCH_MAIN=main
-# DEFINIÇÕES DE CONFIGURAÇÕES DE ACESSO AO BANCO
-DATABASE_NAME=${project_name}
-DATABASE_USER=postgres
-DATABASE_PASSWORD=postgres
-DATABASE_HOST=db
-DATABASE_PORT=5432
-DATABASE_DUMP_DIR=${project_root_dir}/dump
-# Porta do banco de dados PostgreSQL exposta no host. Permite que ferramentas locais
-# (como PgAdmin ou DBeaver) acessem o banco rodando no container.
-POSTGRES_EXTERNAL_PORT=5432
-
-######################## DEFINIÇÕES DE OUTROS CONTAINERS #######################
-# Porta configurada para acessar o Redis. Pode ser usada pela aplicação
-# para caching, filas, sessões, etc.
-REDIS_PORT=6379
-REDIS_EXTERNAL_PORT=6379
-# Porta configurada para acessar o PgAdmin (interface gráfica para o PostgreSQL) via
-# navegador.
-PGADMIN_PORT=8001
-PGADMIN_EXTERNAL_PORT=8001
-
-########## DEFINIÇÕES PARA USUÁRIOS PERSONALIZADO DENTRO DO CONTAINER ##########
-# Criar um usuário personalizado dentro do container Docker referente ao
-# container da aplicação (ex. Django). Isso garante que os arquivos criados ou
-# modificados dentro do container tenham os mesmos IDs de usuário e grupo do
-# sistema host, evitando, portanto, problemas de permissões e propriedade de
-# arquivos.
-USER_NAME=$(id -un)
-USER_UID=$(id -u)
-USER_GID=$(id -g)
-
-########## DEFINIÇÕES DE CONFIGURAÇÃO PARA SUB-REDE PARA OS CONTAINER ##########
-# Cria uma rede bridge com sub-rede personalizada e gateway definido manualmente.
-# Util para quem usa VPN e precisa saber o ip do gateway
-DOCKER_IPAM_CONFIG_GATEWAY_IP=${default_docker_ipam_config_gateway_ip}
-DOCKER_IPAM_CONFIG_SUBNET=${default_docker_ipam_config_subment}
-
 ################ DEFINIÇÕES DE CONFIGURAÇÃO PARA CONTAINER VPN #################
 # Variável  utilizada para definir o ip do container VPN
 # Também é utilizada para adicionar uma rota no container "DB" para o container
 # VPN
 DOCKER_VPN_IP=${default_docker_vpn_ip}
 # Define o path o diretório onde está o arquivo docker-compose.yaml
-DOCKER_VPN_WORKDIR
+DOCKER_VPN_WORKDIR=
 
 #### DEFINIÇÕES PARA FAZER CÓPIA DO DUMP DO BANCO VIA SCP PARA AMBIENTE COM VPN#
 # Variáveis necessárias para poder realizar a cópia do dump do banco do host
@@ -343,6 +353,7 @@ TEMPLATE_TESTDB=template_testdb
 
 ############# DEFINIÇÕES PARA CONFIGURAÇÕES DO UTILITÁRIO SDOCKER ##############
 SDOCKER_WORKDIR=$SDOCKER_WORKDIR
+
 SERVICES_COMMANDS="
 all:deploy;undeploy;redeploy;status;restart;logs;up;down
 web:makemigrations;manage;migrate;shell_plus;debug;build;git;pre-commit;test_behave
@@ -352,10 +363,12 @@ pgadmin:
 redis:
 selenium_grid:
 "
+
 SERVICES_DEPENDENCIES="
 django:node;redis;db
 pgadmin:db
 "
+
 ARG_SERVICE_PARSE="
 web:django
 "
@@ -598,7 +611,8 @@ if [ "$PROJECT_ROOT_DIR" != "$SDOCKER_WORKDIR" ] && [ "$DISABLE_DOCKERFILE_CHECK
       o \"sdocker\"."
       echo_error "Arquivo \"$DOCKERFILE\" não existe.
       Impossível continuar"
-      read -p "Pressione [ENTER] para sair."
+#      read -p "Pressione [ENTER] para sair."
+      exit 1
     else
       # arquivo Dockerfile informado no .env
       PROJECT_DOCKERFILE="$DOCKERFILE"
@@ -863,6 +877,8 @@ function verifica_e_configura_dockerfile_project() {
           project_dockercompose_base_sample_path="$(dirname $docker_file_or_compose_path)/${dockercompose_base}.sample"
 
           echo ">>> cp ${sdocker_workdir}/${dockercompose_base} $(dirname $docker_file_or_compose_path)/${dockercompose_base}"
+          echo "999"
+          exit 99
           cp "${sdocker_workdir}/${dockercompose_base}" "$project_dockercompose_base_sample_path"
         fi
         echo ">>> cp $docker_file_or_compose_sample_path $docker_file_or_compose_path"
@@ -894,7 +910,7 @@ function verifica_e_configura_dockerfile_project() {
     local config_inifile="$5"
     local env_file_path="$6"
 
-    # Se $dev_image não foi definida OU não existe o arquivo Dockerfile, faça
+    # Se $dev_image não foi definida OU não existe o arquivo Dockerfile,
     # gere um modelo Dockerfile sample e faça uma cópia para Dockerfile.
     if  [ ! -f "$docker_file_or_compose_path" ] || [ -z "$dev_image" ]; then
       if [ -f "$docker_file_or_compose_path" ]; then
@@ -905,9 +921,11 @@ function verifica_e_configura_dockerfile_project() {
                              "$docker_file_or_compose_path" \
                              "$docker_file_or_compose_sample_path"
 
+
         echo "Deseja que este script gere um arquivo modelo (${tipo_nome}.sample) para seu projeto?"
         read -r -p "Pressione 'S' para confirmar ou [ENTER] para ignorar: " resposta
         resposta=$(echo "$resposta" | tr '[:lower:]' '[:upper:]')
+
 
         if [ "$resposta" = "S" ]; then
           if [ -z "$dev_image" ]; then
@@ -920,8 +938,18 @@ function verifica_e_configura_dockerfile_project() {
             base_image="${dev_image//-/_}"
             # Obtenha o texto à esquerda de ":"
             base_image="${base_image%%:*}"
+            echo "99-1
+            base_image=$base_image
+            dev_image=$dev_image
+            "
             base_image=$(read_ini "$config_inifile" "image_base_to_dev" "$base_image" | tr -d '\r')
           fi
+          echo "99-2
+          base_image=$base_image
+          dev_image=$dev_image
+          "
+          exit 99
+
 
           sdocker_workdir=$(dirname "$config_inifile")
           if [ "$tipo" = "dockerfile" ]; then
@@ -1115,6 +1143,8 @@ function verifica_e_configura_dockerfile_project() {
     echo_warning "Arquivo ${docker_file_or_compose_path:-$tipo_nome} não encontrado."
   fi
 
+  echo "99-0"
+
   verifica_e_copia_modelo "$tipo" \
     "$docker_file_or_compose_path" \
     "$docker_file_or_compose_sample_path" \
@@ -1141,10 +1171,10 @@ function verifica_e_configura_dockerfile_project() {
     "$compose_project_name" \
     "$LOGINFO"
 
- verificar_existencia_arquivo "$docker_file_or_compose_path" \
-   "$env_file_path" \
-   "$tipo" \
-   "$tipo_nome"
+  verificar_existencia_arquivo "$docker_file_or_compose_path" \
+    "$env_file_path" \
+    "$tipo" \
+    "$tipo_nome"
 }
 
 if [ "$PROJECT_ROOT_DIR" != "$SDOCKER_WORKDIR" ] && [ "$DISABLE_DOCKERFILE_CHECK" = "false" ]; then
@@ -1976,13 +2006,13 @@ function build_python_base() {
     $force
 }
 
-function build_python_base_user() {
+function build_python_user() {
   local force="$1"
   echo ">>> ${FUNCNAME[0]} $force"
   docker_build "$SDOCKER_WORKDIR" \
   "$INIFILE_PATH" \
-  "python_base_user" \
-  "${PYTHON_BASE_USER_IMAGE:-python-base:latest}" \
+  "python_user" \
+  "${PYTHON_USER_IMAGE:-python-nodejs:latest}" \
   "" \
   "" \
   $USER_NAME \
@@ -1991,13 +2021,13 @@ function build_python_base_user() {
   $force
 }
 
-function build_python_nodejs_base() {
+function build_python_nodejs() {
   local force="$1"
   echo ">>> ${FUNCNAME[0]} $force"
   docker_build "$SDOCKER_WORKDIR" \
     "$INIFILE_PATH" \
-    "python_nodejs_base" \
-    "${PYTHON_NODEJS_BASE_IMAGE:-python-base-user:latest}" \
+    "python_nodejs" \
+    "${PYTHON_NODEJS_IMAGE:-python-chrome:latest}" \
     "" \
     "" \
     "" \
@@ -2015,8 +2045,8 @@ function docker_build_all() {
 #  fi
 
   build_python_base $force
-  build_python_base_user $force
-  build_python_nodejs_base $force
+  build_python_user $force
+  build_python_nodejs $force
 }
 
 function obter_nome_container() {
