@@ -474,10 +474,20 @@ if [ "$PROJECT_ROOT_DIR" != "$SDOCKER_WORKDIR" ]; then
     linha deve ser consistente."
     exit 1
   fi
+
+if ! declare -F determinar_docker_ipam_config >/dev/null 2>&1; then
+  # O docker_network_utils.sh já faz 'source utils.sh' internamente
+  source "$(dirname "${BASH_SOURCE[0]}")/docker_network_utils.sh"
+fi
+
+ensure_docker_ipam_in_env
+ensure_vpn_ip_in_env
+
 #check_file_existence "$PROJECT_ENV_PATH_FILE" "yml" "yaml";
 #imprime_variaveis_env "${project_env_path_file}"
 
 fi
+
 
 ##############################################################################
 ### CONVERTENDO ARRAY DO .ENV NA TAD DICT
@@ -686,6 +696,7 @@ ARG_COMMAND="$2"
 ARG_OPTIONS="${@:3}"
 #SERVICE_NAME=$(get_server_name "${ARG_SERVICE}")
 SERVICE_WEB_NAME=$(get_server_name "web")
+SERVICE_DEBUG_NAME=$(get_server_name "debug")
 SERVICE_DB_NAME=$(get_server_name "db")
 
 DOCKER_IPAM_CONFIG_GATEWAY_IP="${DOCKER_IPAM_CONFIG_GATEWAY_IP:-172.30.0.1}"
@@ -760,56 +771,111 @@ fi
 ##############################################################################
 ### Tratamento para os arquivos docker-compose-base.yml, docker-compose.yml e Dockerfile
 ##############################################################################
-function copy_docker_compose_base() {
+##############################################################################
+# Auxiliares (adicione uma vez no arquivo, caso ainda não existam)
+##############################################################################
+# Preferência por config-local.ini (override) e fallback para config.ini
+read_ini_with_local() {
+  local base_ini="$1" section="$2" key="$3"
+  local local_ini
+  local_ini="$(dirname "$base_ini")/config-local.ini"
+
+  local v=""
+  if [[ -f "$local_ini" ]]; then
+    v="$(read_ini "$local_ini" "$section" "$key" | tr -d '\r')"
+  fi
+  if [[ -z "$v" || "$v" == "__NONE__" ]]; then
+    v="$(read_ini "$base_ini" "$section" "$key" | tr -d '\r')"
+  fi
+  printf '%s' "$v"
+}
+
+# Caminho absoluto a partir de um diretório base
+abspath_from() {
+  local base_dir="$1" rel="$2"
+  realpath -m -- "${base_dir%/}/$rel"
+}
+
+##############################################################################
+### copy_docker_compose_base (revisado para usar config.ini/config-local.ini)
+##############################################################################
+copy_docker_compose_base() {
   local config_inifile="$1"
   local docker_compose_path="$2"
 
-  dockercompose_base=$(read_ini "$config_inifile" "dockercompose" "python_base" | tr -d '\r')
-  project_dockercompose_base_path="$(dirname $docker_compose_path)/${dockercompose_base}"
-  if [ ! -f "$project_dockercompose_base_path" ] && [ -f "$project_dockercompose_base_path.sample" ]; then
-    echo ">>> cp $project_dockercompose_base_path.sample $project_dockercompose_base_path"
-    cp "$project_dockercompose_base_path.sample" "$project_dockercompose_base_path"
-  fi
-#TODO tratar se está previsto a existência do docker-compose-base.yml
-# SE sim, caso o arquivo não existar, gerar mensagem de erro e ajustes
-#  compose_filepath=$(obter_caminho_dockercompose_base "$PROJECT_ENV_PATH_FILE" \
-#    "$PROJECT_ROOT_DIR" \
-#    "$INIFILE_PATH")
-#  return=$?
+  local compose_dir
+  compose_dir="$(dirname "$docker_compose_path")"
 
-  # Extrair o path usando grep e sed
-  if [ ! -f $project_dockercompose_base_path ]; then
-    echo_warning "Dockerfile base, arquivo $project_dockercompose_base_path
-    não existe!"
+  # 1) Tenta chave antiga (python_base). Se ausente, usa default/sample
+  local dockercompose_base
+  dockercompose_base="$(read_ini_with_local "$config_inifile" "dockercompose" "python_base")"
+
+  local project_dockercompose_base_path=""
+  local project_dockercompose_base_sample_path=""
+
+  if [[ -n "$dockercompose_base" && "$dockercompose_base" != "__NONE__" ]]; then
+    project_dockercompose_base_path="$(abspath_from "$compose_dir" "$dockercompose_base")"
+    project_dockercompose_base_sample_path="${project_dockercompose_base_path}.sample"
+  else
+    # 2) Padrão atual do projeto: [dockercompose].default e [dockercompose_sample].default
+    local compose_default compose_default_sample
+    compose_default="$(read_ini_with_local "$config_inifile" "dockercompose" "default")"
+    compose_default_sample="$(read_ini_with_local "$config_inifile" "dockercompose_sample" "default")"
+
+    # Fallbacks defensivos
+    [[ -z "$compose_default" || "$compose_default" == "__NONE__" ]] && compose_default="docker-compose.yml"
+    [[ -z "$compose_default_sample" || "$compose_default_sample" == "__NONE__" ]] && compose_default_sample="docker-compose.sample.yml"
+
+    project_dockercompose_base_path="$(abspath_from "$compose_dir" "$compose_default")"
+    project_dockercompose_base_sample_path="$(abspath_from "$compose_dir" "$compose_default_sample")"
+  fi
+
+  # 3) Copia do .sample se necessário
+  if [[ ! -f "$project_dockercompose_base_path" && -f "$project_dockercompose_base_sample_path" ]]; then
+    echo ">>> cp $project_dockercompose_base_sample_path $project_dockercompose_base_path"
+    cp "$project_dockercompose_base_sample_path" "$project_dockercompose_base_path"
+  fi
+
+  # 4) Validação de existência (mensagem corrigida)
+  if [[ ! -f "$project_dockercompose_base_path" ]]; then
+    echo_warning "Arquivo docker-compose base não encontrado:
+    $project_dockercompose_base_path
+    Ajustar no INI ([dockercompose].default ou [dockercompose].python_base) ou gerar a partir do sample."
     return 1
   fi
 
-  path_volume_script=$(grep -oP '(?<=- ).*(?=:/scripts/)' "$project_dockercompose_base_path")
+  # 5) Ajustes do serviço db quando o volume :/scripts/ diverge do sdocker/scripts
+  local path_volume_script
+  path_volume_script="$(grep -oP '(?<=- ).*(?=:/scripts/)' "$project_dockercompose_base_path" | head -n1)"
 
-  path_sdocker_workdir=$SDOCKER_WORKDIR/scripts/
-  if [ -f "$project_dockercompose_base_path" ] && [ "$path_volume_script" != "$path_sdocker_workdir" ]; then
-    dockerfile_postgresql=$(read_ini "$config_inifile" "dockerfile" "postgresql" | tr -d '\r')
-    dockerfile_postgresql_path=$SDOCKER_WORKDIR/dockerfiles/${dockerfile_postgresql}
-    # Ajustando o path do build dockerfile do container "postgresql" (db)
-    # Substituir linhas contendo "Dockerfile-db" pelo novo texto
+  local path_sdocker_workdir="${SDOCKER_WORKDIR%/}/scripts/"
+  if [[ -n "$path_volume_script" && "$path_volume_script" != "$path_sdocker_workdir" ]]; then
+    local dockerfile_postgresql
+    dockerfile_postgresql="$(read_ini_with_local "$config_inifile" "dockerfile" "postgresql")"
+    local dockerfile_postgresql_path="${SDOCKER_WORKDIR%/}/dockerfiles/${dockerfile_postgresql}"
+
+    # 5.1) Ajuste do dockerfile do db
+    local novo_texto
     novo_texto="      dockerfile: ${dockerfile_postgresql_path}"
-    sed -i "/$dockerfile_postgresql/c\\$novo_texto" "$project_dockercompose_base_path"
+    sed -i "/$(printf '%s' "$dockerfile_postgresql" | sed 's/[.[\*^$]/\\&/g')/c\\$novo_texto" "$project_dockercompose_base_path"
 
-    # Ajustando o volume do container "postgresql" (db)
-    # Comando sed para substituir a linha inteira que contém ":/scripts/" pelo novo texto
+    # 5.2) Ajuste do volume :/scripts/
     novo_texto="      - ${path_sdocker_workdir}:/scripts/"
     sed -i "/:\/scripts\//c\\$novo_texto" "$project_dockercompose_base_path"
 
-    # Ajustando o volume do container "postgresql" (db)
-    # Comando sed para substituir a linha inteira que contém "docker-entrypoint-initdb.d" pelo novo texto
+    # 5.3) Ajuste do init do db
     novo_texto="      - ${path_sdocker_workdir}init_database.sh:/docker-entrypoint-initdb.d/init_database.sh"
     sed -i "/docker-entrypoint-initdb.d/c\\$novo_texto" "$project_dockercompose_base_path"
   fi
+
   return 0
 }
 
-function verifica_e_configura_dockerfile_project() {
-  local tipo="$1"  #dockerfile, docker-compose
+##############################################################################
+### verifica_e_configura_dockerfile_project (revisada)
+##############################################################################
+verifica_e_configura_dockerfile_project() {
+  local tipo="$1"  # dockerfile | docker-compose
   local env_file_path="$2"
   local docker_file_path="$3"
   local docker_file_or_compose_path="$4"
@@ -819,331 +885,179 @@ function verifica_e_configura_dockerfile_project() {
   local dev_image="$8"
   local config_inifile="$9"
 
-  function mensagem_explicativa() {
-    # Esta função exibe uma mensagem específica dependendo se o tipo
-    # é dockerfile ou outro docker-compose, explicando o propósito do
-    # arquivo ao usuário.
+  local sdocker_workdir
+  sdocker_workdir="$(dirname "$config_inifile")"
+
+  mensagem_explicativa() {
     local tipo="$1"
-    local docker_file_or_compose_path="$2"
-    local docker_file_or_compose_sample_path="$3"
-    if [ "$tipo" = "dockerfile" ]; then
-      echo_info "Um arquivo \"Dockerfile\" contém instruções para construção de
-      uma imagem Docker.
-
-      Um Dockerfile.sample é um modelo ou template para o Dockerfile
-      principal. Ele conter instruções básicas ou padrões que devem ser
-      adaptados de acordo com o ambiente específico."
+    if [[ "$tipo" = "dockerfile" ]]; then
+      echo_info "Um arquivo \"Dockerfile\" contém instruções para construção de uma imagem Docker.
+      O arquivo *.sample é um modelo a ser adaptado ao ambiente."
     else
-      echo_info "Um arquivo \"docker-compose.yml\" é um arquivo configurações de
-      orquestração de contêineres usado pela ferramenta \"Docker Compose\" para
-      definir e gerenciar múltiplos contêineres \"Docker\" como um serviço.
-
-      Um docker-compose.yml.sample é um modelo ou template para o
-      docker-compose.yml, o qual oferece uma configuração básica que pode ser
-      copiada e personalizada para diferentes ambientes (desenvolvimento, teste, produção).
-      Ele fornece um ponto de partida que cada desenvolvedor ou administrador
-      pode adaptar sem alterar o arquivo original.
-      "
+      echo_info "Um arquivo \"docker-compose.yml\" orquestra múltiplos contêineres Docker.
+      O arquivo *.sample fornece uma configuração base a ser personalizada por ambiente."
     fi
   }
 
-  function verifica_e_copia_modelo() {
-    # - Recebe cinco parâmetros.
-    # - Exibe um aviso e chama mensagem_explicativa para exibir informações
-    # adicionais sobre o tipo de arquivo.
-    # - Pergunta ao usuário se deseja copiar o arquivo de modelo para o destino.
-    # Se o usuário confirmar, copia o arquivo e, caso seja um arquivo
-    # Docker Compose, faz uma configuração adicional.
-    local tipo="$1"
-    local docker_file_or_compose_path="$2"
-    local docker_file_or_compose_sample_path="$3"
-    local config_inifile="$4"
-    local sdocker_workdir="$5"
+  verifica_e_copia_modelo() {
+    local tipo="$1" dst="$2" sample="$3" config_inifile="$4" sdocker_workdir="$5"
 
-    if [ ! -f "$docker_file_or_compose_path" ] && [ -f "$docker_file_or_compose_sample_path" ]; then
-      echo_warning "Detectamos que existe o arquivo $docker_file_or_compose_sample_path,
-      porém não encontramos o arquivo $docker_file_or_compose_path."
-      mensagem_explicativa "$tipo" \
-                           "$docker_file_or_compose_path" \
-                           "$docker_file_or_compose_sample_path"
-      echo "Deseja copiar o arquivo de modelo $docker_file_or_compose_sample_path para
-      o arquivo definitivo $docker_file_or_compose_path?"
+    if [[ ! -f "$dst" && -f "$sample" ]]; then
+      echo_warning "Detectado arquivo de modelo: $sample, porém o arquivo definitivo não existe: $dst."
+      mensagem_explicativa "$tipo"
+      echo "Deseja copiar o arquivo de modelo?"
       read -r -p "Pressione 'S' para confirmar ou [ENTER] para ignorar: " resposta
-      resposta=$(echo "$resposta" | tr '[:lower:]' '[:upper:]')
-
-      if [ "$resposta" = "S" ]; then
-        if [ "$tipo" != "dockerfile" ]; then
-          dockercompose_base=$(read_ini "$config_inifile" "dockercompose" "python_base" | tr -d '\r')
-          project_dockercompose_base_sample_path="$(dirname $docker_file_or_compose_path)/${dockercompose_base}.sample"
-
-          echo ">>> cp ${sdocker_workdir}/${dockercompose_base} $(dirname $docker_file_or_compose_path)/${dockercompose_base}"
-          echo "999"
-          exit 99
-          cp "${sdocker_workdir}/${dockercompose_base}" "$project_dockercompose_base_sample_path"
+      resposta="$(echo "$resposta" | tr '[:lower:]' '[:upper:]')"
+      if [[ "$resposta" = "S" ]]; then
+        # Quando não for Dockerfile, garantir também o compose base (caso parametrizado)
+        if [[ "$tipo" != "dockerfile" ]]; then
+          local dockercompose_base
+          dockercompose_base="$(read_ini_with_local "$config_inifile" "dockercompose" "python_base")"
+          if [[ -n "$dockercompose_base" && "$dockercompose_base" != "__NONE__" ]]; then
+            local project_dockercompose_base_path
+            project_dockercompose_base_path="$(abspath_from "$(dirname "$dst")" "$dockercompose_base")"
+            local sdocker_dockercompose_base_path="${sdocker_workdir%/}/${dockercompose_base}"
+            if [[ ! -f "$project_dockercompose_base_path" && -f "$sdocker_dockercompose_base_path" ]]; then
+              echo ">>> cp ${sdocker_dockercompose_base_path} ${project_dockercompose_base_path}"
+              cp "${sdocker_dockercompose_base_path}" "${project_dockercompose_base_path}"
+            fi
+          fi
         fi
-        echo ">>> cp $docker_file_or_compose_sample_path $docker_file_or_compose_path"
-        cp "$docker_file_or_compose_sample_path" "$docker_file_or_compose_path"
-        # Sucesso, modelo copiado
+        echo ">>> cp $sample $dst"
+        cp "$sample" "$dst"
         return 0
       fi
-      # resposta foi "não", modelo não copiado.
       return 1
     fi
-    # sucesso, arquivos Dockerfile/docker-compose.yml e
-    # Dockerfile.sample/docker-compose.yml.sample já existem.
-    return 0 #sucesso
-  }
-
-  function gerar_arquivo_modelo() {
-    # - Recebe parâmetros para definir o tipo de arquivo (dockerfile ou docker-compose),
-    # os caminhos dos arquivos e outras variáveis importantes.
-    # - Verifica se o arquivo principal ou a variável dev_image não estão definidos.
-    # - Se um dos dois estiver ausente, procede com a mensagem explicativa e a
-    # geração do arquivo de modelo, se o usuário confirmar.
-    # - Lê a variável dev_image ou solicita ao usuário para escolher uma imagem base.
-    # - Define o caminho do arquivo de modelo baseado no tipo de arquivo.
-    # - Copia o arquivo de modelo se o usuário concordar.
-    local tipo="$1"
-    local docker_file_or_compose_path="$2"
-    local docker_file_or_compose_sample_path="$3"
-    local dev_image="$4"
-    local config_inifile="$5"
-    local env_file_path="$6"
-
-    # Se $dev_image não foi definida OU não existe o arquivo Dockerfile,
-    # gere um modelo Dockerfile sample e faça uma cópia para Dockerfile.
-    if  [ ! -f "$docker_file_or_compose_path" ] || [ -z "$dev_image" ]; then
-      if [ -f "$docker_file_or_compose_path" ]; then
-        echo_info "Detectamos que seu projeto já tem o arquivo \"$docker_file_or_compose_path\"."
-      fi
-      if [ ! -f "$docker_file_or_compose_sample_path" ]; then
-        mensagem_explicativa "$tipo" \
-                             "$docker_file_or_compose_path" \
-                             "$docker_file_or_compose_sample_path"
-
-
-        echo "Deseja que este script gere um arquivo modelo (${tipo_nome}.sample) para seu projeto?"
-        read -r -p "Pressione 'S' para confirmar ou [ENTER] para ignorar: " resposta
-        resposta=$(echo "$resposta" | tr '[:lower:]' '[:upper:]')
-
-
-        if [ "$resposta" = "S" ]; then
-          if [ -z "$dev_image" ]; then
-            base_image=$(escolher_imagem_base)
-            if [ "$base_image" != "default" ]; then
-              dev_image=$(read_ini "$config_inifile" "images" "$base_image" | tr -d '\r')
-            fi
-          else
-            # Substituindo "-" por "_"
-            base_image="${dev_image//-/_}"
-            # Obtenha o texto à esquerda de ":"
-            base_image="${base_image%%:*}"
-            echo "99-1
-            base_image=$base_image
-            dev_image=$dev_image
-            "
-            base_image=$(read_ini "$config_inifile" "image_base_to_dev" "$base_image" | tr -d '\r')
-          fi
-          echo "99-2
-          base_image=$base_image
-          dev_image=$dev_image
-          "
-          exit 99
-
-
-          sdocker_workdir=$(dirname "$config_inifile")
-          if [ "$tipo" = "dockerfile" ]; then
-            filename=$(read_ini "$config_inifile" "dockerfile" "$base_image" | tr -d '\r')
-            dockerfile_base_dev_sample="${sdocker_workdir}/dockerfiles/${filename}"
-          else
-            filename=$(read_ini "$config_inifile" "dockercompose" "$base_image" | tr -d '\r')
-            dockerfile_base_dev_sample="${sdocker_workdir}/${filename}"
-          fi
-
-          echo "dockerfile_base_dev_sample: $dockerfile_base_dev_sample"
-          echo "base_image: $base_image"
-          echo "dev_image: $dev_image"
-
-          echo ">>> cp ${dockerfile_base_dev_sample} ${docker_file_or_compose_sample_path}"
-          cp $dockerfile_base_dev_sample "${docker_file_or_compose_sample_path}"
-          echo_success "Arquivo $docker_file_or_compose_sample_path criado!"
-          sleep 0.5
-          # Modelo gerado
-          return 0
-        fi
-        # resposta foi "Não", modelo não criado.
-        return 1
-      fi
-    fi
-    # sucesso, Arquivo Dockerfile/docker-compose.yml existem
-    # OU a variável dev_image foi definida no .env
     return 0
   }
 
-  function verificar_e_atualizar_dev_image() {
-    # - Recebe como parâmetros a variável dev_image, o caminho para o arquivo
-    # .env (env_file_path), o tipo (dockerfile ou docker-compose), o caminho do
-    # Dockerfile ou Compose (docker_file_or_compose_path), o nome do
-    # projeto Docker Compose (compose_project_name) e a variável LOGINFO.
-    # - Verifica se dev_image está vazia e, caso esteja, exibe um erro e
-    # instrui a definir o valor no .env.
-    # - Caso LOGINFO esteja definido como true, exibe uma mensagem
-    # informando que DEV_IMAGE está definida.
-    # - Extrai o valor de DEV_IMAGE no .env e, se for diferente de dev_image,
-    # atualiza o .env com o valor correto.
-    # - Caso o tipo seja dockerfile, verifica e substitui app-dev pelo
-    # nome de projeto com sufixo -dev no docker_file_or_compose_path.
-    local dev_image="$1"
-    local env_file_path="$2"
-    local tipo="$3"
-    local docker_file_or_compose_path="$4"
-    local compose_project_name="$5"
-    local LOGINFO="$6"
+  gerar_arquivo_modelo() {
+    local tipo="$1" dst="$2" sample="$3" dev_image="$4" config_inifile="$5" env_file_path="$6"
 
-    if [ -z "$dev_image" ] && [ -f "$docker_file_path" ]; then
-      echo_warning "A variável \"DEV_IMAGE\" não está definida no arquivo '${env_file_path}'
-      Tentando obter o valor dela a partir do arquivo $docker_file_path"
-      # Verifica se a variável "dev_image" está vazia (não definida) e se o arquivo
-      # especificado em "$docker_file_path" existe.
-      # - Se "dev_image" estiver vazia, prossegue para extrair seu valor.
-      # - Se "$docker_file_path" não existir, pula o bloco e evita erros.
+    if [[ ! -f "$dst" || -z "$dev_image" ]]; then
+      [[ -f "$dst" ]] && echo_info "Arquivo já existe: $dst"
+      if [[ ! -f "$sample" ]]; then
+        mensagem_explicativa "$tipo"
+        echo "Deseja que este script gere um arquivo modelo (${tipo}.sample)?"
+        read -r -p "Pressione 'S' para confirmar ou [ENTER] para ignorar: " resposta
+        resposta="$(echo "$resposta" | tr '[:lower:]' '[:upper:]')"
+        if [[ "$resposta" = "S" ]]; then
+          local filename dockerfile_base_dev_sample base_image
 
-      # Extrai o valor da variável "DEV_IMAGE" no Dockerfile localizado em "$docker_file_path".
-      # Usa o comando "grep" para localizar a linha que começa com "ARG DEV_IMAGE="
-      # e "cut" para obter apenas o valor após o símbolo "=".
-#      echo "grep -E \"^ARG DEV_IMAGE=\" $docker_file_path | cut -d '=' -f2"
-      dev_image=$(grep -E "^ARG DEV_IMAGE=" "$docker_file_path" | cut -d '=' -f2)
-
-      # Remove quaisquer espaços em branco ao redor do valor extraído em "dev_image".
-      # Usa o comando "xargs" para limpar espaços extras no início ou no final,
-      # garantindo que "dev_image" contenha apenas o valor necessário.
-      dev_image=$(echo "$dev_image" | xargs)
-      echo_info "Valor identificado: \"DEV_IMAGE=${dev_image}\""
-    fi
-
-    # Testando a variável $dev_image novamente, pois ele pode ter sido definida
-    # no código acima.
-    if [ -z "$dev_image" ]; then
-      echo_error "A variável \"DEV_IMAGE\" não está definida no arquivo '${env_file_path}'"
-      echo_info "Defina o valor dela em '${env_file_path}'"
-      exit 1
-    else
-      if [ "$LOGINFO" = "true" ]; then
-        echo_info "Variável de ambiente \"DEV_IMAGE=${dev_image}\" definida."
-      fi
-
-      # Extrair o valor de DEV_IMAGE do arquivo .env, definido em $env_file_path
-      env_dev_image=$(grep -E "^DEV_IMAGE=" "$env_file_path" | cut -d '=' -f2)
-
-      # Remover espaços em branco ao redor (caso haja)
-      env_dev_image=$(echo "$env_dev_image" | xargs)
-
-      # Atualiza o conteúdo da varíavel DEV_IMAGE no arquivo .env se for
-      # diferente do conteúdo definido no Dockerfile
-      if [ "$dev_image" != "$env_dev_image" ]; then
-        dev_image="${dev_image:-base_image}"
-        echo_warning "--- Substituindo a linha 'DEV_IMAGE='
-        por 'DEV_IMAGE=${dev_image}' no arquivo $env_file_path"
-        sed -i "s|^DEV_IMAGE=.*|DEV_IMAGE=${dev_image}|" "$env_file_path"
-      fi
-
-      # Verifica se o tipo é "dockerfile"
-      if [ "$tipo" = "dockerfile" ]; then
-          # Checa se o arquivo especificado em $docker_file_or_compose_path existe
-          # e se não contém a string "${compose_project_name}-dev".
-          if [ -f "$docker_file_or_compose_path" ] \
-            && ! grep -q "${compose_project_name}-dev" "$docker_file_or_compose_path"; then
-              # Exibe uma mensagem indicando que "app-dev" será substituído
-              # por "${compose_project_name}-dev" no arquivo especificado.
-              echo_warning "--- Substituindo \"app-dev\" por \"${compose_project_name}-dev\"
-              no arquivo '${docker_file_or_compose_path}'"
-
-              # Substitui todas as ocorrências de "app-dev"
-              # por "${compose_project_name}-dev" no arquivo.
-              # A flag "-i" permite que a substituição seja feita diretamente
-              # no arquivo.
-              sed -i "s|app-dev|${compose_project_name}-dev|g" "$docker_file_or_compose_path"
+          if [[ -z "$dev_image" ]]; then
+            base_image="default"
+          else
+            base_image="${dev_image%%:*}"
+            base_image="${base_image//-/_}"
+            base_image="$(read_ini_with_local "$config_inifile" "image_base_to_dev" "$base_image")"
+            [[ -z "$base_image" || "$base_image" == "__NONE__" ]] && base_image="default"
           fi
+
+          if [[ "$tipo" = "dockerfile" ]]; then
+            filename="$(read_ini_with_local "$config_inifile" 'dockerfile' "$base_image")"
+            dockerfile_base_dev_sample="${sdocker_workdir%/}/dockerfiles/${filename}"
+          else
+            filename="$(read_ini_with_local "$config_inifile" 'dockercompose' "$base_image")"
+            [[ -z "$filename" || "$filename" == "__NONE__" ]] && filename="$(read_ini_with_local "$config_inifile" 'dockercompose' 'default')"
+            dockerfile_base_dev_sample="${sdocker_workdir%/}/${filename}"
+          fi
+
+          if [[ -f "$dockerfile_base_dev_sample" ]]; then
+            echo ">>> cp ${dockerfile_base_dev_sample} ${sample}"
+            cp "${dockerfile_base_dev_sample}" "${sample}"
+            echo_success "Arquivo sample criado: ${sample}"
+            return 0
+          else
+            echo_warning "Modelo não localizado: ${dockerfile_base_dev_sample}"
+            return 1
+          fi
+        fi
+        return 1
       fi
+    fi
+    return 0
+  }
+
+  verificar_e_atualizar_dev_image() {
+    local dev_image="$1" env_file_path="$2" tipo="$3" dst="$4" compose_project_name="$5" LOGINFO="$6"
+
+    if [[ -z "$dev_image" && -f "$docker_file_path" ]]; then
+      echo_warning "Variável DEV_IMAGE ausente em '${env_file_path}'. Tentando extrair de '$docker_file_path'..."
+      dev_image="$(grep -E "^ARG DEV_IMAGE=" "$docker_file_path" | cut -d '=' -f2 | xargs)"
+      [[ -n "$dev_image" ]] && echo_info "Identificado DEV_IMAGE=${dev_image}"
+    fi
+
+    if [[ -z "$dev_image" ]]; then
+      echo_error "A variável 'DEV_IMAGE' não está definida em '${env_file_path}'."
+      echo_info "Defina 'DEV_IMAGE' e execute novamente."
+      exit 1
+    fi
+
+    [[ "$LOGINFO" = "true" ]] && echo_info "DEV_IMAGE=${dev_image}"
+
+    local env_dev_image
+    env_dev_image="$(grep -E "^DEV_IMAGE=" "$env_file_path" | cut -d '=' -f2 | xargs)"
+
+    if [[ "$dev_image" != "$env_dev_image" ]]; then
+      echo_warning "Atualizando DEV_IMAGE em '${env_file_path}' para '${dev_image}'."
+      sed -i "s|^DEV_IMAGE=.*|DEV_IMAGE=${dev_image}|" "$env_file_path"
+    fi
+
+    if [[ "$tipo" = "dockerfile" && -f "$dst" && ! "$(grep -F "${compose_project_name}-dev" "$dst")" ]]; then
+      echo_warning "Substituindo 'app-dev' por '${compose_project_name}-dev' em '${dst}'."
+      sed -i "s|app-dev|${compose_project_name}-dev|g" "$dst"
     fi
   }
 
-  function verificar_existencia_arquivo() {
-    # - Recebe parâmetros para o caminho do arquivo (docker_file_or_compose_path),
-    # o caminho do .env (env_file_path), o tipo (dockerfile ou docker-compose)
-    # e o nome do arquivo (nome).
-    # - Verifica se o arquivo docker_file_or_compose_path existe. Se não existir,
-    # define projeto_dir_path como o diretório base do arquivo .env.
-    # - Dependendo do tipo, define a variável mensagem_opcao com as instruções
-    # corretas para o dockerfile ou o docker-compose.
-    # - Exibe mensagens de erro e aviso com as instruções para o usuário.
-    local docker_file_or_compose_path="$1"
-    local env_file_path="$2"
-    local tipo="$3"
-    local tipo_nome="$4"
-
-    if [ ! -f "$docker_file_or_compose_path" ]; then
-      projeto_dir_path=$(dirname $env_file_path)
-      if [ "$tipo" = "dockerfile" ]; then
-        mensagem_opcao="3. Se o arquivo $tipo_nome já existir, definir o path do arquivo
-        na variável de ambiente \"DOCKERFILE\" no arquivo $env_file_path.
-        Exemplo: DOCKERFILE=${projeto_dir_path}/$(basename $docker_file_or_compose_path)"
+  verificar_existencia_arquivo() {
+    local dst="$1" env_file_path="$2" tipo="$3" tipo_nome="$4"
+    if [[ ! -f "$dst" ]]; then
+      local projeto_dir_path
+      projeto_dir_path="$(dirname "$env_file_path")"
+      local mensagem_opcao
+      if [[ "$tipo" = "dockerfile" ]]; then
+        mensagem_opcao="3. Se já existir, definir o path em DOCKERFILE no '${env_file_path}'.
+Ex.: DOCKERFILE=${projeto_dir_path}/$(basename "$dst")"
       else
-        mensagem_opcao="4. Se o arquivo $tipo_nome já existir, definir o path do arquivo
-        na variável de ambiente \"COMPOSES_FILES\" no arquivo $env_file_path.
-  Exemplo:
-  COMPOSES_FILES=\"
-  all:docker-compose.yml
-  \"
-        "
+        mensagem_opcao="4. Se já existir, definir o path em COMPOSES_FILES no '${env_file_path}'.
+Ex.:
+COMPOSES_FILES=\"
+all:docker-compose.yml
+\""
       fi
 
-      echo_error "Arquivo $tipo_nome não encontrado.
-      Impossível continuar!"
-      echo_warning "O arquivo ${tipo_nome} faz parte da arquitetura do \"sdocker\".
-      Há quatro formas para resolver isso:
-      1. Gerar o arquivo \"$tipo_nome\". Para isso, execute novamente o
-      \"sdocker\"  e siga as orientações.
-      2. Criar o arquivo $docker_file_or_compose_path no diretório raiz
-      $projeto_dir_path do seu projeto.
-      $mensagem_opcao
-      4. Se seu projeto não precisa de arquivo \"Dockerfile\", definir a variável
-      \"DISABLE_DOCKERFILE_CHECK=true\" no arquivo $env_file_path para e executar novamente
-      o \"sdocker\".
-      "
+      echo_error "Arquivo '${tipo_nome}' não encontrado. Execução interrompida."
+      echo_warning "O arquivo '${tipo_nome}' integra a arquitetura do 'sdocker'. Alternativas:
+1. Gerar o arquivo '${tipo_nome}' seguindo o assistente do 'sdocker'.
+2. Criar manualmente '${dst}' no diretório raiz '${projeto_dir_path}' do projeto.
+${mensagem_opcao}
+4. Se o projeto não precisa de '${tipo_nome}', defina DISABLE_DOCKERFILE_CHECK=true em '${env_file_path}' e execute novamente."
       exit 1
     fi
   }
-
-  local dockerfile_base_dev_sample
-  local resposta
-  local base_image
 
   local tipo_nome
-  if [ "$tipo" = "dockerfile" ]; then
+  if [[ "$tipo" = "dockerfile" ]]; then
     tipo_nome="Dockerfile"
   else
-    tipo_nome="docker-compose.yaml"
+    tipo_nome="docker-compose.yml"
   fi
 
-  if [ ! -f ${env_file_path} ]; then
-    echo_error "Arquivo \"${env_file_path:-$DEFAULT_PROJECT_ENV}\" não encontrado. Impossível continuar!"
+  if [[ ! -f "$env_file_path" ]]; then
+    echo_error "Arquivo '${env_file_path:-$DEFAULT_PROJECT_ENV}' não encontrado. Execução interrompida."
     exit 1
   fi
 
   if ! check_file_existence "$docker_file_or_compose_sample_path" "yml" "yaml"; then
-    if [ "$LOGINFO" = "true" ]; then
-      echo_warning "Arquivo ${docker_file_or_compose_sample_path:-$tipo_nome sample} não encontrado."
-    fi
-  elif [ "$revisado" = "true" ]; then
-    echo_warning "Arquivo $docker_file_or_compose_sample_path encontrado."
+    [[ "$LOGINFO" = "true" ]] && echo_warning "Sample ausente: ${docker_file_or_compose_sample_path:-$tipo_nome sample}."
+  elif [[ "$revisado" = "true" ]]; then
+    echo_warning "Sample encontrado: $docker_file_or_compose_sample_path."
   fi
 
   if ! check_file_existence "$docker_file_or_compose_path" "yml" "yaml"; then
-    echo_warning "Arquivo ${docker_file_or_compose_path:-$tipo_nome} não encontrado."
+    echo_warning "Arquivo alvo não encontrado: ${docker_file_or_compose_path:-$tipo_nome}."
   fi
-
-  echo "99-0"
 
   verifica_e_copia_modelo "$tipo" \
     "$docker_file_or_compose_path" \
@@ -1177,29 +1091,6 @@ function verifica_e_configura_dockerfile_project() {
     "$tipo_nome"
 }
 
-if [ "$PROJECT_ROOT_DIR" != "$SDOCKER_WORKDIR" ] && [ "$DISABLE_DOCKERFILE_CHECK" = "false" ]; then
-  verifica_e_configura_dockerfile_project "dockerfile" \
-      "$PROJECT_ENV_PATH_FILE" \
-      "$PROJECT_DOCKERFILE" \
-      "$PROJECT_DOCKERFILE" \
-      "$PROJECT_DOCKERFILE_SAMPLE" \
-      "$COMPOSE_PROJECT_NAME" \
-      "$REVISADO" \
-      "$DEV_IMAGE" \
-      "$INIFILE_PATH"
-
-  verifica_e_configura_dockerfile_project "docker-compose" \
-      "$PROJECT_ENV_PATH_FILE" \
-      "$PROJECT_DOCKERFILE" \
-      "$PROJECT_DOCKERCOMPOSE" \
-      "$PROJECT_DOCKERCOMPOSE_SAMPLE" \
-      "$COMPOSE_PROJECT_NAME" \
-      "$REVISADO" \
-      "$DEV_IMAGE" \
-      "$INIFILE_PATH"
-
-  copy_docker_compose_base "$INIFILE_PATH" $PROJECT_DOCKERCOMPOSE
-fi
 
 ##############################################################################
 ### INSERINDO VARIÁVEIS COM VALORES PADRÃO NO INICÍO DO ARQUIVO ENV
@@ -1944,21 +1835,14 @@ function process_command() {
 ### FUNÇÕES RESPONSÁVEIS POR INSTACIAR OS SERVIÇOS
 ##############################################################################
 function docker_build() {
-  local scripty_dir="$1"
-  local inifile_path="$2"
-  local chave_ini="$3"
-  local image_from="$4"
-  local work_dir="$5"
-  local requirements_file="$6"
-  local user_name="$7"
-  local user_uid="$8"
-  local user_gid="$9"
-  local force="${10}"
-
-  dockerfile=$(get_filename_path "${scripty_dir}" "$inifile_path" "dockerfile" "$chave_ini")
-
-  # Substitui "_" por "-"
-  image="${chave_ini//_/-}"
+  local dockerfile_path="$1"
+  local image_name="$2"
+  local work_dir="$3"
+  local requirements_file="$4"
+  local user_name="$5"
+  local user_uid="$6"
+  local user_gid="$7"
+  local force="$8"
 
   if [ "$force" = "true" ] || ! verifica_imagem_docker "$image" "latest" ; then
     echo ">>>
@@ -1968,8 +1852,8 @@ function docker_build() {
       --build-arg USER_UID=$user_uid
       --build-arg USER_GID=$user_gid
       --build-arg USER_NAME=$user_name
-      -t $image
-      -f ${scripty_dir}/dockerfiles/${dockerfile} .
+      -t $image_name
+      -f $dockerfile_path .
     "
     docker build \
       --build-arg WORK_DIR="$work_dir" \
@@ -1977,8 +1861,9 @@ function docker_build() {
       --build-arg USER_UID="$user_uid" \
       --build-arg USER_GID="$user_gid" \
       --build-arg USER_NAME="$user_name" \
-      -t "$image" \
-      -f "${scripty_dir}/dockerfiles/${dockerfile}" .
+      -t "$image_name" \
+      -f "$dockerfile_path" .
+
     _return_command=$?
     if [ "$_return_command" -ne 0 ]; then
       echo_error "Falha a compilar a imagem \"$image\", veja o erro acima."
@@ -1994,10 +1879,13 @@ function build_python_base() {
   local force="$1"
   echo ">>> ${FUNCNAME[0]} $force"
 
-  docker_build "$SDOCKER_WORKDIR" \
-    "$INIFILE_PATH" \
-    "python_base" \
-    "${PYTHON_BASE_IMAGE:-python:3.12-slim-bullseye}" \
+  chave_ini="python_base"
+  dockerfile=$(get_filename_path "$SDOCKER_WORKDIR" "$INIFILE_PATH" "dockerfile" "$chave_ini")
+  dockerfile_path="${SDOCKER_WORKDIR}/dockerfiles/${dockerfile}"
+  image_name="${chave_ini//_/-}"  # Substitui "_" por "-"
+
+  docker_build "$dockerfile_path" \
+    "$image_name" \
     "" \
     "" \
     "" \
@@ -2009,25 +1897,61 @@ function build_python_base() {
 function build_python_user() {
   local force="$1"
   echo ">>> ${FUNCNAME[0]} $force"
-  docker_build "$SDOCKER_WORKDIR" \
-  "$INIFILE_PATH" \
-  "python_user" \
-  "${PYTHON_USER_IMAGE:-python-nodejs:latest}" \
+
+  chave_ini="python_base"
+  dockerfile=$(get_filename_path "$SDOCKER_WORKDIR" "$INIFILE_PATH" "dockerfile" "$chave_ini")
+  dockerfile_path="${SDOCKER_WORKDIR}/dockerfiles/${dockerfile}"
+  image_name="${chave_ini//_/-}"  # Substitui "_" por "-"
+
+  docker_build "$dockerfile_path" \
+  "$image_nameimage_name" \
+  "$WORK_DIR" \
   "" \
+  "$USER_NAME" \
+  "$USER_UID" \
+  "$USER_GID" \
+  $force
+}
+
+function build_image_dev() {
+  local force="$1"
+  echo ">>> ${FUNCNAME[0]} $force"
+
+#  local dockerfile_path="$1"
+#  local image_name="$2"
+#  local work_dir="$3"
+#  local requirements_file="$4"
+#  local user_name="$5"
+#  local user_uid="$6"
+#  local user_gid="$7"
+#  local force="$8"
+#
+#  chave_ini="python_base"
+#  dockerfile=$(get_filename_path "$SDOCKER_WORKDIR" "$INIFILE_PATH" "dockerfile" "$chave_ini")
+#  dockerfile_path="${SDOCKER_WORKDIR}/dockerfiles/${dockerfile}"
+#  image_name="${chave_ini//_/-}"  # Substitui "_" por "-"
+
+  docker_build "$DOCKERFILE" \
+  "$PROJECT_NAME-dev" \
+  "$WORK_DIR" \
   "" \
-  $USER_NAME \
-  $USER_UID \
-  $USER_GID \
+  "$USER_NAME" \
+  "$USER_UID" \
+  "$USER_GID" \
   $force
 }
 
 function build_python_nodejs() {
   local force="$1"
   echo ">>> ${FUNCNAME[0]} $force"
-  docker_build "$SDOCKER_WORKDIR" \
-    "$INIFILE_PATH" \
-    "python_nodejs" \
-    "${PYTHON_NODEJS_IMAGE:-python-chrome:latest}" \
+
+  chave_ini="python_base"
+  dockerfile=$(get_filename_path "$SDOCKER_WORKDIR" "$INIFILE_PATH" "dockerfile" "$chave_ini")
+  dockerfile_path="${SDOCKER_WORKDIR}/dockerfiles/${dockerfile}"
+  image_name="${chave_ini//_/-}"  # Substitui "_" por "-"
+
+  docker_build "$dockerfile_path" \
+    "$image_name" \
     "" \
     "" \
     "" \
@@ -2044,9 +1968,11 @@ function docker_build_all() {
 #    echo_warning "Essa operação pode demorar um pouco. Deseja continuar?"
 #  fi
 
-  build_python_base $force
-  build_python_user $force
-  build_python_nodejs $force
+  # TODO: gerar um único arquivo Dockerfile e compilar as imagens de uma única vez.
+  # build_python_base $force
+  # build_python_user $force
+  # build_python_nodejs $force
+  build_image_dev $force
 }
 
 function obter_nome_container() {
@@ -2386,7 +2312,7 @@ function django_migrations_exists() {
 
   # Definindo o comando psql para verificar a presença de migrações
   # -t: Remove o cabeçalho e as linhas em branco da saída.
-  local psql_cmd="$_psql -tc 'SELECT COUNT(*) > 0 FROM django_migrations;'"
+  local psql_cmd="$_psql -tc 'SELECT COUNT(*) > 0 FROM django_session;'"
 
   psql_output=$($COMPOSE exec -e PGPASSWORD="$POSTGRES_PASSWORD" "$SERVICE_DB_NAME" sh -c "$psql_cmd")
   return_func=$?
@@ -2460,12 +2386,12 @@ function database_wait() {
   fi
 
   echo ""
-  echo "--- Verificando se a tabela \"django_migrations\" existe no banco \"$POSTGRES_DB\" ..."
+  echo "--- Verificando se a tabela \"django_session\" existe no banco \"$POSTGRES_DB\" ..."
   psql_output=$(django_migrations_exists)
   _return_func=$?
   if [ $_return_func -eq 1 ]; then
     echo ""
-    echo_warning "Banco \"$POSTGRES_DB\" existe, porém tabela \"django_migrations\" não existe!"
+    echo_warning "Banco \"$POSTGRES_DB\" existe, porém tabela \"django_session\" não existe!"
     echo "Deseja iniciar a restauração do dump agora?"
     read -r -p "Pressione 'S' para confirmar ou [ENTER] para ignorar: " resposta
     resposta=$(echo "$resposta" | tr '[:lower:]' '[:upper:]')  # Converter para maiúsculas
@@ -2485,7 +2411,7 @@ function database_wait() {
       exit 1
     fi
   else
-    echo_success "Tabela \"django_migrations\" identificada!"
+    echo_success "Tabela \"django_session\" identificada!"
   fi
 
   echo ""
@@ -2701,11 +2627,10 @@ function command_web_django_manage() {
   local _option="$@"
   echo ">>> ${FUNCNAME[0]} $_service_name $_option"
 
-  database_wait
-
   if docker container ls | grep -q "${COMPOSE_PROJECT_NAME}-${_service_name}-1"; then
     service_exec "$_service_name" python manage.py $_option
   else
+    database_wait
     service_run "$_service_name" python manage.py $_option
   fi
 }
@@ -2764,6 +2689,23 @@ DATABASES = {
 }
 
 function command_web_django_debug() {
+# -----------------------------------------------------------------------------
+# Função: command_web_django_debug
+# Objetivo: Inicializa o serviço Django em modo debug utilizando runserver_plus,
+#           garantindo que todas as dependências estejam ativas e a porta esteja disponível.
+#
+# Parâmetros:
+#   $1 - Nome do serviço Docker (ex: "web")
+#   $2 - Porta a ser utilizada (opcional; se não informado, usa APP_PORT)
+#   $@ - Demais opções a serem passadas ao runserver_plus
+#
+# Uso:
+#   service docker web debug 8002 [opções adicionais]
+#
+# Dependências:
+#   - docker compose
+#   - django-extensions instalado no serviço alvo
+# -----------------------------------------------------------------------------
   local _service_name="$1"
   shift # Remover o primeiro argumento posicional ($1) -- Remove o nome do serviço da lista de argumentos
   local _port="$1"
@@ -2785,7 +2727,7 @@ function command_web_django_debug() {
   fi
 
   declare -a _name_services
-  get_dependent_services "$SERVICE_WEB_NAME" _name_services
+  get_dependent_services "$SERVICE_DEBUG_NAME" _name_services
   for _sname in "${_name_services[@]}"; do
     is_container_running "$_sname"
     _return_func=$?
@@ -2873,6 +2815,114 @@ function _service_all_up() {
   done
 }
 
+##############################################################################
+#Funções auxiliares novas
+# Obtém o nome efetivo da rede do Compose (ex.: suap_suap-network)
+compose_network_name() {
+  # Nome lógico da rede no docker-compose.yml
+  local logical="${1:-suap-network}"
+  # Nome do projeto Compose (prefixo dos recursos)
+  local proj="${COMPOSE_PROJECT_NAME:-$(basename "$PWD")}"
+  printf '%s_%s\n' "$proj" "$logical"
+}
+
+# Garante que a rede do Compose exista (cria com IPAM se necessário)
+ensure_compose_network() {
+  local net_name
+  net_name="$(compose_network_name "suap-network")"
+
+  if docker network inspect "$net_name" >/dev/null 2>&1; then
+    return 0
+  fi
+
+  # Usa as variáveis já previstas no .env
+  local subnet="${DOCKER_IPAM_CONFIG_SUBNET:-}"
+  local gateway="${DOCKER_IPAM_CONFIG_GATEWAY_IP:-}"
+
+  if [ -n "$subnet" ] && [ -n "$gateway" ]; then
+    echo_info "Criando rede '${net_name}' com subnet ${subnet} e gateway ${gateway}..."
+    docker network create --driver bridge \
+      --subnet "$subnet" \
+      --gateway "$gateway" \
+      "$net_name"
+  else
+    echo_info "Criando rede '${net_name}' com configuração padrão (sem IPAM explícito)..."
+    docker network create --driver bridge "$net_name"
+  fi
+}
+
+# Para e remove serviços passados como parâmetros (ignora erros)
+stop_and_rm_services() {
+  local svcs=("$@")
+  [ "${#svcs[@]}" -eq 0 ] && return 0
+  echo_info "Parando serviços: ${svcs[*]}"
+  $COMPOSE stop "${svcs[@]}" || true
+  echo_info "Removendo containers: ${svcs[*]}"
+  $COMPOSE rm -f "${svcs[@]}" || true
+}
+
+# Extrai o nome do container em conflito a partir da mensagem de erro do Docker.
+parse_conflict_container_name() {
+  awk '
+    match($0, /name "\/([^"]+)".*already in use/, m) { print m[1]; found=1; exit }
+    END { if (!found) exit 1 }
+  '
+}
+
+# Pergunta ao usuário (S/n). Retorna 0 para "sim", 1 para "não".
+confirmar_encerramento_externo() {
+  local msg="$1"
+  local resposta
+  echo_warning "$msg"
+  read -r -p "Deseja encerrar e remover o container externo? [s/N]: " resposta
+  resposta="$(echo "${resposta:-N}" | tr '[:lower:]' '[:upper:]')"
+  if [[ "$resposta" == "S" || "$resposta" == "SIM" || "$resposta" == "Y" || "$resposta" == "YES" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+# Resolve conflito de nome de container.
+# - Se for container do MESMO projeto (label com.docker.compose.project == $COMPOSE_PROJECT_NAME): remove automaticamente.
+# - Se for de OUTRO projeto/sem label: informa o contexto e pergunta se pode encerrar/remover.
+#   Retorna:
+#     0 -> conflito resolvido (nome liberado)
+#     1 -> usuário negou/erro ao resolver (não reexecutar up automaticamente)
+resolve_container_name_conflict() {
+  local cname="$1"
+  [ -z "$cname" ] && return 1
+
+  local cid
+  cid="$(docker ps -a --filter "name=^/${cname}$" -q)"
+  if [ -z "$cid" ]; then
+    echo_warning "Conflito reportado para '${cname}', porém o container não foi localizado ao inspecionar."
+    return 0
+  fi
+
+  local proj_label
+  proj_label="$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project"}}' "$cid" 2>/dev/null || true)"
+
+  if [ -n "$proj_label" ] && [ "$proj_label" = "$COMPOSE_PROJECT_NAME" ]; then
+    echo_info "Removendo container órfão do próprio projeto (${cname}, id=${cid})..."
+    docker rm -f "$cid" >/dev/null 2>&1 || true
+    return 0
+  fi
+
+  # Outro projeto/sem label → solicitar autorização
+  local contexto="${proj_label:-desconhecido}"
+  echo_warning "O container '${cname}' pertence a outro contexto (project='${contexto}')."
+  if confirmar_encerramento_externo "Encerrar este container pode impactar outro ambiente. Continuar?"; then
+    echo_info "Encerrando/removendo '${cname}' (id=${cid}) por solicitação do usuário..."
+    docker stop "$cid" >/dev/null 2>&1 || true
+    docker rm -f "$cid" >/dev/null 2>&1 || true
+    return 0
+  else
+    echo_error "Operação cancelada pelo usuário. O serviço não será iniciado enquanto o conflito persistir."
+    return 1
+  fi
+}
+##############################################################################
+
 function _service_up() {
   local _option="${*:2}"
   local _service_name="$1"
@@ -2881,16 +2931,65 @@ function _service_up() {
 
   if [ "$_service_name" = "all" ]; then
     _service_all_up "$_option"
-#    $COMPOSE up $_option
+
   elif [ "$_service_name" = "$SERVICE_DB_NAME" ]; then
     _service_db_up "$_service_name" $_option
+
   elif [ "$_service_name" = "$SERVICE_WEB_NAME" ]; then
     _service_web_up "$_service_name" $_option
+
   else
-    _nservice=$(get_server_name ${_service_name})
+    _nservice=$(get_server_name "${_service_name}")
     echo ">>> $COMPOSE up $_option $_nservice"
-#    $COMPOSE up $_option "$_nservice"
+
+    # Execução inicial e captura de saída
     error_message=$($COMPOSE up $_option "$_nservice" 2>&1 | tee /dev/tty)
+
+    # Caso 1: container não conectado à rede do Compose
+    if echo "$error_message" | grep -q "is not connected to the network .*suap-network"; then
+      recover_service_disconnected_from_network "$_nservice"
+      error_message=$($COMPOSE ps -a 2>&1)
+    fi
+
+    # Caso 2: falha ao remover a rede por endpoints ativos
+    if echo "$error_message" | grep -q "has active endpoints"; then
+      recover_network_active_endpoints_on_remove "$_nservice"
+      error_message=$($COMPOSE ps -a 2>&1)
+    fi
+
+    # Caso 3: rede existente sem labels do Compose
+    if echo "$error_message" | grep -Eq "was not created by compose|incorrect label com\.docker\.compose\.network"; then
+      recover_compose_network_label_mismatch "$_nservice"
+      error_message=$($COMPOSE ps -a 2>&1)
+    fi
+
+    # Caso 4: conflito de nome de container (already in use)
+    if echo "$error_message" | grep -q "is already in use by container"; then
+      local conflict_name
+      conflict_name="$(printf "%s\n" "$error_message" | parse_conflict_container_name)" || conflict_name=""
+      if [ -n "$conflict_name" ]; then
+        if resolve_container_name_conflict "$conflict_name"; then
+          echo_info "Tentando novamente subir o serviço '${_nservice}' após resolver o conflito de nome..."
+          error_message=$($COMPOSE up $_option "$_nservice" 2>&1 | tee /dev/tty)
+        else
+          :
+        fi
+      else
+        echo_warning "Conflito de nome detectado, porém não foi possível extrair o nome do container."
+      fi
+    fi
+
+    # Caso 5: erro de networking "Address already in use"
+    if echo "$error_message" | grep -q "failed to set up container networking: Address already in use"; then
+      if recover_address_already_in_use_for_service "$_nservice"; then
+        echo_info "Tentando novamente subir o serviço '${_nservice}' após liberar/ajustar o endereço IP..."
+        error_message=$($COMPOSE up $_option "$_nservice" 2>&1 | tee /dev/tty)
+      else
+        :
+      fi
+    fi
+
+    # Handler padrão já existente
     container_failed_to_initialize "$error_message" "$_service_name" $_option
   fi
 }
@@ -3015,11 +3114,20 @@ function service_build() {
     fi
   fi
 
-  docker_build_all "$force"
+  export DOCKER_BUILDKIT=1
 
   echo ">>> $COMPOSE build --no-cache $_service_name $_option"
   error_message=$($COMPOSE build --no-cache "$_service_name" $_option 2>&1 | tee /dev/tty)
-  container_failed_to_initialize "$error_message" "$_service_name" $_option
+
+  # Detecta erro de imagem dependente não encontrada
+  if echo "$error_message" | grep -qE "failed to solve: .*: failed to resolve source metadata for .*: pull access denied, repository does not exist|authorization failed"; then
+    echo_warning ">>> Imagem de dependência não encontrada localmente. Construindo todas as imagens..."
+    $COMPOSE build --no-cache
+    # Após construir todas, tenta novamente apenas o serviço solicitado (pode ser opcional)
+    echo_warning ">>> Reexecutando build do serviço $_service_name"
+    $COMPOSE build --no-cache "$_service_name" $_option
+    return $?
+  fi
 }
 
 function service_deploy() {
@@ -3037,7 +3145,7 @@ function service_deploy() {
   fi
 
   service_down "$_service_name" -v $_option
-  docker_build_all "$force"
+#  docker_build_all "$force"
 
   service_names=($(get_service_names))
 

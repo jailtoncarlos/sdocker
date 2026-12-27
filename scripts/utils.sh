@@ -1139,69 +1139,106 @@ EOF
 }
 
 function verificar_e_atualizacao_repositorio() {
-# Função para verificar atualizações na branch main de um repositório específico
-    local repo_path="$1"
-    local repo_url="$2"
-    local intervalo_dias="$3"
-    local branch="${4:-main}"
+  # Verifica se há atualizações na branch informada de um repositório Git, respeitando intervalo mínimo entre checagens.
+  # Uso:
+  #   verificar_e_atualizacao_repositorio <repo_path> <repo_url> <intervalo_dias> [branch=main] [remote=origin]
+  #
+  # Parâmetros:
+  #   repo_path      : Caminho do repositório local (diretório que contém o .git)
+  #   repo_url       : URL do repositório remoto (opcional se o remote já existir)
+  #   intervalo_dias : Inteiro >= 0 indicando o intervalo mínimo entre verificações
+  #   branch         : Nome da branch a verificar (padrão: main)
+  #   remote         : Nome do remote a usar (padrão: origin)
+  #
+  # Retornos:
+  #   0: sucesso (nada a atualizar ou atualização aplicada)
+  #   1: erro de validação/ambiente
 
-    # Verifica se o diretório do repositório existe
-    if [[ ! -d "$repo_path" ]]; then
-        echo_error "O diretório $repo_path não existe."
-        return 1
+  local repo_path="$1"
+  local repo_url="$2"
+  local intervalo_dias="$3"
+  local branch="${4:-main}"
+  local remote="${5:-origin}"
+
+  # Verificações iniciais
+  if [[ ! -d "$repo_path" ]]; then
+    echo_error "O diretório '$repo_path' não existe."
+    return 1
+  fi
+  if [[ ! "$intervalo_dias" =~ ^[0-9]+$ ]]; then
+    echo_error "O intervalo de dias deve ser um número inteiro não negativo."
+    return 1
+  fi
+  if ! git -C "$repo_path" rev-parse --is-inside-work-tree &>/dev/null; then
+    echo_error "Erro: o diretório '$repo_path' não é um repositório Git."
+    return 1
+  fi
+
+  # Controle de intervalo entre verificações usando epoch (segundos desde 1970) para evitar problemas com '08' (octal)
+  local check_file="/tmp/ultima_verificacao_atualizacao.txt"
+  local now_epoch
+  now_epoch="$(date +%s)"
+  local limite_tempo=$(( intervalo_dias * 86400 ))  # 86400 segundos/dia
+
+  if [[ -f "$check_file" ]]; then
+    local ultima_verificacao
+    ultima_verificacao="$(cat "$check_file" 2>/dev/null || echo "")"
+    local last_epoch=0
+
+    if [[ "$ultima_verificacao" =~ ^[0-9]+$ ]]; then
+      # Compatível com formato epoch já armazenado anteriormente
+      last_epoch="$ultima_verificacao"
+    elif [[ "$ultima_verificacao" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+      # Retrocompatibilidade: arquivo antigo no formato YYYY-MM-DD (GNU date)
+      last_epoch="$(date -d "$ultima_verificacao" +%s 2>/dev/null || echo 0)"
     fi
 
-    local check_file="/tmp/ultima_verificacao_atualizacao.txt"
-    local today=$(date +%Y-%m-%d)
-
-    # Verifica se o intervalo de dias é um número válido
-    if [[ ! "$intervalo_dias" =~ ^[0-9]+$ ]]; then
-        echo_error "O intervalo de dias deve ser um número inteiro."
-        return 1
+    local diff=$(( now_epoch - last_epoch ))
+    if (( diff < limite_tempo )); then
+      # Ainda dentro do intervalo; não verifica o remoto agora
+      return 0
     fi
+  fi
 
-    # Calcula a data limite para a próxima verificação em segundos
-    local limite_tempo=$((intervalo_dias * 86400))  # 86400 segundos em um dia
-
-    # Verifica se já passou o intervalo de dias desde a última verificação
-    if [ -f "$check_file" ]; then
-        local ultima_verificacao=$(cat "$check_file")
-        local diff=$((today - ultima_verificacao))
-
-        if (( diff < limite_tempo )); then
-            #A última verificação foi há menos de $intervalo_dias dias.
-            return 0
-        fi
-    fi
-
-    echo "--- Verificando se o diretório especificado é um repositório Git..."
-    if ! git -C "$repo_path" rev-parse --is-inside-work-tree &>/dev/null; then
-        echo_error "Erro: O diretório $repo_path não é um repositório Git."
-        return 1
-    fi
-
-    echo "--- Verificando se o repositório está atualizado.
-    Aguarde um momento ..."
-    # Buscando atualizações do repositório remoto.
-    git -C "$repo_path" fetch "$repo_url" "$branch"
-    # Comparando a branch local com a branch remota para verificar atualização
-    local status=$(git -C "$repo_path" rev-list --left-right --count HEAD..."origin/$branch")
-    local ahead=$(echo "$status" | awk '{print $1}')
-    local behind=$(echo "$status" | awk '{print $2}')
-
-    if [ $behind -gt 0 ]; then
-        echo_warning "Há uma atualização disponível na branch $branch para o repositório em $repo_path."
-        read -p "Pressione Enter para atualizar ou Ctrl+C para cancelar..."
-
-        # Realiza o pull para atualizar
-        git -C "$repo_path" pull "$repo_url" "$branch"
-        echo "Atualização concluída com sucesso em $repo_path."
+  echo_info "--- Verificando configuração do remoto '${remote}' e da branch '${branch}'..."
+  if ! git -C "$repo_path" remote get-url "$remote" >/dev/null 2>&1; then
+    if [[ -n "$repo_url" ]]; then
+      echo_info "Remote '${remote}' não existe. Adicionando '${repo_url}' como '${remote}'..."
+      git -C "$repo_path" remote add "$remote" "$repo_url"
     else
-        echo_info "A versão do utilitário "\sdocker"\ é a mais recente dispónível."
+      echo_error "Remote '${remote}' não existe e nenhuma URL foi informada."
+      return 1
     fi
+  fi
 
-    # Atualiza o arquivo de controle com a data de hoje
-    echo "$today" > "$check_file"
+  echo_info "--- Buscando atualizações do remoto '${remote}'..."
+  git -C "$repo_path" fetch "$remote" "$branch"
+
+  # Compara HEAD local com remoto/<branch>
+  local status ahead behind
+  status="$(git -C "$repo_path" rev-list --left-right --count HEAD..."${remote}/${branch}")" || status=""
+  ahead="$(awk '{print $1}' <<< "$status")"
+  behind="$(awk '{print $2}' <<< "$status")"
+
+  if [[ -z "$status" ]]; then
+    echo_warning "Não foi possível comparar HEAD com '${remote}/${branch}'. Verifique se a branch existe no remoto."
+    # Atualiza data de verificação para evitar repetição imediata
+    echo "$now_epoch" > "$check_file"
+    return 0
+  fi
+
+  if (( behind > 0 )); then
+    echo_warning "Há atualizações disponíveis na branch '${branch}' do remoto '${remote}' para o repositório em '$repo_path'."
+    read -r -p "Pressione Enter para atualizar (git pull) ou Ctrl+C para cancelar..." _
+    git -C "$repo_path" pull "$remote" "$branch"
+    echo_success "Atualização concluída com sucesso em '$repo_path'."
+  else
+    echo_info "A versão do utilitário 'sdocker' está atualizada em relação a '${remote}/${branch}'."
+  fi
+
+  # Persiste a data de verificação em epoch (segundos)
+  echo "$now_epoch" > "$check_file"
 }
+
 
 
