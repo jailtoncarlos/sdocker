@@ -162,9 +162,9 @@ function verifica_e_configura_env() {
         resposta=$(echo "$resposta" | tr '[:lower:]' '[:upper:]')  # Converter para maiúsculas
 
         if [ "$resposta" = "S" ]; then
-          resultado=$(determinar_gateway_vpn)
-          default_vpn_gateway_faixa_ip=$(echo "$resultado" | cut -d ' ' -f 1)
-          default_vpn_gateway_ip=$(echo "$resultado" | cut -d ' ' -f 2)
+          resultado=$(determinar_docker_ipam_config)
+          default_docker_ipam_config_subment=$(echo "$resultado" | cut -d ' ' -f 1)
+          default_docker_ipam_config_gateway_ip=$(echo "$resultado" | cut -d ' ' -f 2)
 
 # Criar  arquivo env sample e inserir as variáveis na ordem inversa
 cat <<EOF > "$project_env_file_sample"
@@ -203,8 +203,8 @@ USER_NAME=$(id -un)
 USER_UID=$(id -u)
 USER_GID=$(id -g)
 
-VPN_GATEWAY=${default_vpn_gateway_ip}
-VPN_GATEWAY_FAIXA_IP=${default_vpn_gateway_faixa_ip}
+DOCKER_IPAM_CONFIG_GATEWAY_IP=${default_docker_ipam_config_gateway_ip}
+DOCKER_IPAM_CONFIG_SUBNET=${default_docker_ipam_config_subment}
 
 COMPOSES_FILES="
 all:docker-compose.yml
@@ -396,8 +396,8 @@ USER_NAME=${USER_NAME:-$(id -un)}
 USER_UID=${USER_UID:-$(id -u)}
 USER_GID=${USER_GID:-$(id -g)}
 
-VPN_GATEWAY_FAIXA_IP="${VPN_GATEWAY_FAIXA_IP:-172.19.0.0/16}"
-VPN_GATEWAY="${VPN_GATEWAY:-172.19.0.2}"
+DOCKER_IPAM_CONFIG_SUBNET="${DOCKER_IPAM_CONFIG_SUBNET:-172.19.0.0/16}"
+DOCKER_IPAM_CONFIG_GATEWAY_IP="${DOCKER_IPAM_CONFIG_GATEWAY_IP:-172.19.0.2}"
 ROUTE_NETWORK="${ROUTE_NETWORK:-<<enderero_ip/faixa>> -- Exemplo: 10.10.0.0/16}"
 DOMAIN_NAME="${DOMAIN_NAME:-<<url_dns_banco_externo>> -- Exemplo: route.domain.local}"
 DATABASE_REMOTE_HOST="${DATABASE_REMOTE_HOST:-<<nome_do_banco_externo>> -- Exemplo: banco_remoto}"
@@ -653,8 +653,8 @@ fi
 if [ "$PROJECT_ROOT_DIR" != "$SCRIPT_DIR" ] && [ "$TIPO_PROJECT" = "$PROJECT_DJANGO" ]; then
   insert_text_if_not_exists "DATABASE_DUMP_DIR=${DATABASE_DUMP_DIR}" "$PROJECT_ENV_PATH_FILE"
   insert_text_if_not_exists "DATABASE_NAME=${DATABASE_NAME}" "$PROJECT_ENV_PATH_FILE"
-  insert_text_if_not_exists "VPN_GATEWAY_FAIXA_IP=${VPN_GATEWAY_FAIXA_IP}" "$PROJECT_ENV_PATH_FILE"
-  insert_text_if_not_exists "VPN_GATEWAY=${VPN_GATEWAY}" "$PROJECT_ENV_PATH_FILE"
+  insert_text_if_not_exists "DOCKER_IPAM_CONFIG_SUBNET=${DOCKER_IPAM_CONFIG_SUBNET}" "$PROJECT_ENV_PATH_FILE"
+  insert_text_if_not_exists "DOCKER_IPAM_CONFIG_GATEWAY_IP=${DOCKER_IPAM_CONFIG_GATEWAY_IP}" "$PROJECT_ENV_PATH_FILE"
   insert_text_if_not_exists "USER_GID=${USER_GID}" "$PROJECT_ENV_PATH_FILE"
   insert_text_if_not_exists "USER_UID=${USER_UID}" "$PROJECT_ENV_PATH_FILE"
   insert_text_if_not_exists "USER_NAME=${USER_NAME}" "$PROJECT_ENV_PATH_FILE"
@@ -724,8 +724,8 @@ if [ "$PROJECT_ROOT_DIR" != "$SCRIPT_DIR" ] && [ "$REVISADO" -eq 0 ]; then
        - USER_GID=${USER_GID}
 
     * Configuração da rede interna
-      - VPN_GATEWAY_FAIXA_IP=${VPN_GATEWAY_FAIXA_IP}
-      - VPN_GATEWAY=${VPN_GATEWAY}
+      - DOCKER_IPAM_CONFIG_SUBNET=${DOCKER_IPAM_CONFIG_SUBNET}
+      - DOCKER_IPAM_CONFIG_GATEWAY_IP=${DOCKER_IPAM_CONFIG_GATEWAY_IP}
 
     * Demais varíaveis:
        - COMPOSE_PROJECT_NAME=${COMPOSE_PROJECT_NAME}
@@ -735,7 +735,7 @@ if [ "$PROJECT_ROOT_DIR" != "$SCRIPT_DIR" ] && [ "$REVISADO" -eq 0 ]; then
     * Variáveis par definição de acesso via VPN. [OPCIONAIS]
         - VPN_WORK_DIR=${VPN_WORK_DIR}  -- diretório onde estão os arquivos do container VPN
         Variáveis utilizadas para adicionar uma rota no container ${SERVICE_DB_NAME} para o container VPN
-          - VPN_GATEWAY=${VPN_GATEWAY}
+          - DOCKER_IPAM_CONFIG_GATEWAY_IP=${DOCKER_IPAM_CONFIG_GATEWAY_IP}
           - ROUTE_NETWORK=${ROUTE_NETWORK}
         - DOMAIN_NAME=${DOMAIN_NAME}
         - DATABASE_REMOTE_HOST=${DATABASE_REMOTE_HOST}

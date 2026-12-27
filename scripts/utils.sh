@@ -412,8 +412,25 @@ function get_host_port() {
 ##############################################################################
 ### FUNÇÕES PARA TRATAMENTO DE REDES: PORTAS, ROTAS,  DOMÍNOS(/etc/hosts), ETC
 ##############################################################################
-# Função para adicionar uma rota
 function add_route() {
+#
+# Adiciona uma rota de rede via um gateway específico.
+#
+# Esta função utiliza o comando `route add -net` para adicionar uma rota estática
+# à tabela de roteamento do sistema, apontando uma sub-rede específica para um
+# gateway (tipicamente da VPN).
+#
+# @param vpn_gateway string Endereço IP do gateway da VPN.
+# @param route_network string Sub-rede que deve ser roteada via o gateway
+# (ex: 10.10.0.0/16).
+#
+# Exemplo de uso:
+#   add_route "10.10.0.2" "10.10.0.0/16"
+#
+# Nota:
+# - Requer permissões de superusuário (root) para executar o comando `route add`.
+# - A função apenas executa o comando se ambos os parâmetros forem fornecidos.
+#
     local vpn_gateway="$1"
     local route_network="$2"
 
@@ -442,11 +459,31 @@ function update_hosts_file() {
     fi
 }
 
-# Função para atualizar o /etc/hosts e verificar a tabela de rotas
 function process_hosts_and_routes() {
+##
+#
+# Processa configurações de hosts e rotas para ambientes com VPN.
+#
+# Esta função realiza as seguintes operações:
+# 1. Instala utilitários de rede necessários (via `install_command_net_tools`);
+# 2. Adiciona uma rota para a sub-rede informada apontando para o gateway VPN;
+# 3. Converte uma entrada multilinear contendo domínios e IPs no formato
+#    "dominio:ip" em um array;
+# 4. Atualiza o arquivo /etc/hosts com os domínios e IPs fornecidos;
+# 5. Exibe a tabela de rotas atual utilizando `route -n`.
+#
+# @param etc_hosts string Multilinha com domínios e IPs no formato "dominio:ip",
+#                         um por linha.
+# @param vpn_gateway string IP do gateway da VPN para roteamento.
+# @param route_nework string Sub-rede a ser roteada (ex: 10.10.0.0/16).
+#
+# Exemplo de uso:
+#   process_hosts_and_routes "$DOMINIOS_COM_IPS" "10.10.0.1" "10.10.0.0/16"
+##
     local etc_hosts="$1"  # Entrada multilinear com os domínios e IPs
     local vpn_gateway="$2"
     local route_nework="$3"
+
     local dict_etc_hosts=()
 
     install_command_net_tools
@@ -468,7 +505,33 @@ function process_hosts_and_routes() {
     sleep 2  # Aguarda 2 segundos
 }
 
-check_port() {
+function check_port() {
+    ##
+    # Verifica se uma porta específica está em uso no sistema operacional.
+    #
+    # Esta função consulta o comando "netstat" para determinar se uma porta TCP/UDP específica está atualmente aberta e em uso.
+    # Útil em scripts que necessitam validar disponibilidade de portas antes de iniciar serviços, containers ou servidores.
+    #
+    # Parâmetros:
+    #   $1 (integer) - Número da porta que será verificada (ex.: "8080").
+    #
+    # Dependências:
+    #   - netstat (necessita instalação prévia, geralmente do pacote "net-tools").
+    #
+    # Retorno:
+    #   0 - Se a porta estiver disponível (não está em uso).
+    #   1 - Se a porta já estiver em uso.
+    #
+    # Exemplo de uso:
+    #   check_port "8080"
+    #   if [ $? -eq 0 ]; then
+    #       echo "Porta disponível."
+    #   else
+    #       echo "Porta em uso."
+    #   fi
+    #
+    ##
+
     local _port="$1"
 
     if netstat -tuln | grep -q ":$_port"; then
@@ -476,16 +539,6 @@ check_port() {
     else
         return 0  # Porta disponível
     fi
-# # Exemplo de uso da função
-  #_port="8080"
-  #
-  #check_port "$_port"
-  #
-  #if check_port "$_port"; then
-  #    echo "A porta $_port está disponível."
-  #else
-  #    echo "A porta $_port está em uso."
-  #fi
 }
 
 ##############################################################################
@@ -542,36 +595,36 @@ function encontrar_ip_disponivel() {
 }
 
 # Função para determinar a sub-rede e o IP do gateway
-function determinar_gateway_vpn() {
-    local default_vpn_gateway_faixa_ip="172.19.0.0/16"
-    local default_vpn_gateway_ip="172.19.0.2"
+function determinar_docker_ipam_config() {
+    local default_docker_ipam_config_subment="172.19.0.0/16"
+    local default_docker_ipam_config_gateway_ip="172.19.0.2"
     local base_ip="172.19"
     local mask="16"
 
     # Verificar se o gateway inicial está em uso
-    if verificar_gateway_em_uso "$default_vpn_gateway_ip"; then
-#        echo_warning "IP do gateway $default_vpn_gateway_ip já está em uso."
+    if verificar_gateway_em_uso "$default_docker_ipam_config_gateway_ip"; then
+#        echo_warning "IP do gateway $default_docker_ipam_config_gateway_ip já está em uso."
 
         # Encontrar um novo IP de gateway disponível
         local resultado=$(encontrar_ip_disponivel "$base_ip" "$mask")
 
         if [ $? -eq 0 ]; then
-            default_vpn_gateway_faixa_ip=$(echo "$resultado" | cut -d ' ' -f 1)
-            default_vpn_gateway_ip=$(echo "$resultado" | cut -d ' ' -f 2)
-#            echo_warning "Nova sub-rede e IP de gateway disponíveis: $default_vpn_gateway_faixa_ip, Gateway: $default_vpn_gateway_ip"
+            default_docker_ipam_config_subment=$(echo "$resultado" | cut -d ' ' -f 1)
+            default_docker_ipam_config_gateway_ip=$(echo "$resultado" | cut -d ' ' -f 2)
+#            echo_warning "Nova sub-rede e IP de gateway disponíveis: $default_docker_ipam_config_subnet, Gateway: $default_docker_ipam_config_gateway_ip"
         else
             echo_error "Não foi possível encontrar uma sub-rede ou IP de gateway disponível."
             exit 1
         fi
 #    else
-#        echo_info "Sub-rede $default_vpn_gateway_faixa_ip e gateway $default_vpn_gateway_ip estão disponíveis."
+#        echo_info "Sub-rede $default_docker_ipam_config_subnet e gateway $default_docker_ipam_config_gateway_ip estão disponíveis."
     fi
 
     # Retornar os valores
-    echo "$default_vpn_gateway_faixa_ip $default_vpn_gateway_ip"
+    echo "$default_docker_ipam_config_subnet $default_docker_ipam_config_gateway_ip"
 
 # # Exemplo de uso da função
-  #resultado=$(determinar_gateway_vpn)
+  #resultado=$(determinar_docker_ipam_config)
   #vpn_gateway_faixa_ip=$(echo "$resultado" | cut -d ' ' -f 1)
   #vpn_gateway_ip=$(echo "$resultado" | cut -d ' ' -f 2)
   #

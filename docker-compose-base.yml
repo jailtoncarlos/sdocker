@@ -151,8 +151,8 @@ networks:
     enable_ipv6: false
     ipam:
       config:
-        - subnet: $VPN_GATEWAY_FAIXA_IP
-          gateway: $VPN_GATEWAY
+        - subnet: $DOCKER_IPAM_CONFIG_SUBNET
+          gateway: $DOCKER_IPAM_CONFIG_GATEWAY_IP
 
 volumes:
   db_data:
